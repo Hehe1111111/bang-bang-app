@@ -15,7 +15,7 @@ Inspired by [groovyrey/yuyu](https://github.com/groovyrey/yuyu), with its own de
 
 ## Use
 
-1. Install the APK from the [Releases](../../releases) page.
+1. Install the APK from the [Bang Bang page](https://github.com/Hehe1111111/bang-bang/releases/latest).
 2. Allow storage access when asked.
 3. Install and start Shizuku, then allow Bang Bang in Settings.
 4. Open **Heroes**, pick a hero and tap **Install** on a skin. Saved skins can be installed together from **Saved**.

@@ -60,7 +60,7 @@ class CatalogApi {
         }
         final catalog = decode(response.bodyBytes, CatalogSource.library);
         if (current != null && catalog.generated.isBefore(current)) {
-          return load();
+          return await load();
         }
         final file = await _cacheFile();
         final tmp = File('${file.path}.tmp');

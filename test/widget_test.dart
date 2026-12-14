@@ -206,7 +206,6 @@ void main() {
     const pkg = PackageInfo(
       size: 5 * 1024 * 1024,
       health: PackageHealth.partial,
-      assetId: 1,
     );
     final meta = packageMeta(pkg, 'x');
     expect(meta.warn, isTrue);
