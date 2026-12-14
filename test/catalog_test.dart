@@ -39,4 +39,16 @@ void main() {
       }
     }
   });
+
+  test('the list address takes a repo, its page or an https link only', () {
+    final repo = CatalogApi.urlsFor(CatalogApi.defaultSource);
+    expect(repo, hasLength(2));
+    expect(CatalogApi.urlsFor(' https://github.com/Hehe1111111/bang-bang/ '),
+        repo);
+    expect(CatalogApi.urlsFor('https://example.com/list.json.gz'),
+        ['https://example.com/list.json.gz']);
+    for (final bad in ['', 'nonsense', 'http://example.com/a', 'a/b/c']) {
+      expect(CatalogApi.urlsFor(bad), isEmpty, reason: bad);
+    }
+  });
 }

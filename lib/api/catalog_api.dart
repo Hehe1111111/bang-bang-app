@@ -12,12 +12,32 @@ import '../models/catalog.dart';
 class CatalogApi {
   CatalogApi._();
 
-  /// Public and read without an account. It holds links, not skin files.
-  /// The second address serves the same file when the first is unreachable.
-  static const _urls = [
-    'https://raw.githubusercontent.com/Hehe1111111/bang-bang/main/dist/catalog.json.gz',
-    'https://cdn.jsdelivr.net/gh/Hehe1111111/bang-bang@main/dist/catalog.json.gz',
-  ];
+  /// The GitHub repo that publishes the list. Public and read without an
+  /// account. It holds links, not skin files.
+  static const defaultSource = 'Hehe1111111/bang-bang';
+
+  static final _repo = RegExp(r'^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$');
+
+  /// The addresses for a source, best first, or none when it is not valid. A
+  /// source is a GitHub repo (owner/name) or a direct https link to a list.
+  /// For a repo the second address serves the same file from another host.
+  static List<String> urlsFor(String source) {
+    var s = source.trim();
+    final link = RegExp(r'^https://github\.com/([^/]+/[^/]+?)(\.git)?/?$')
+        .firstMatch(s);
+    if (link != null) s = link.group(1)!;
+    if (_repo.hasMatch(s)) {
+      return [
+        'https://raw.githubusercontent.com/$s/main/dist/catalog.json.gz',
+        'https://cdn.jsdelivr.net/gh/$s@main/dist/catalog.json.gz',
+      ];
+    }
+    final uri = Uri.tryParse(s);
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty
+        ? [s]
+        : const [];
+  }
+
   static const _asset = 'assets/catalog.json.gz';
   static const _timeout = Duration(seconds: 45);
 
@@ -50,9 +70,9 @@ class CatalogApi {
 
   /// Fetches the newest catalog and caches it. A catalog older than the one in
   /// use, such as a stale copy from the second address, is not kept.
-  static Future<Catalog> sync(DateTime? current) async {
+  static Future<Catalog> sync(DateTime? current, String source) async {
     Object? error;
-    for (final url in _urls) {
+    for (final url in urlsFor(source)) {
       try {
         final response = await http.get(Uri.parse(url)).timeout(_timeout);
         if (response.statusCode != 200) {
@@ -71,6 +91,6 @@ class CatalogApi {
         error ??= e;
       }
     }
-    throw error!;
+    throw error ?? 'The skin list address is not valid';
   }
 }

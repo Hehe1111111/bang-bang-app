@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../api/catalog_api.dart';
 import '../services/engine_service.dart';
 import '../state/app_state.dart';
 import '../state/theme_controller.dart';
@@ -17,6 +18,17 @@ class SettingsScreen extends StatelessWidget {
     final err = await state.reloadCatalog();
     if (!context.mounted) return;
     showSnack(context, err ?? 'Catalog updated');
+  }
+
+  Future<void> _editSource(BuildContext context, AppState state) async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => _SourceDialog(current: state.listSource),
+    );
+    if (value == null || value == state.listSource || !context.mounted) return;
+    final err = await state.setListSource(value);
+    if (!context.mounted) return;
+    showSnack(context, err ?? 'Skin list address saved');
   }
 
   Future<void> _clearCache(BuildContext context, AppState state) async {
@@ -90,6 +102,12 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('Packages'),
                   subtitle: Text('${catalog.packages.length} ready to install'),
                 ),
+              ListTile(
+                title: const Text('Skin list address'),
+                subtitle: Text(state.listSource),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: state.syncing ? null : () => _editSource(context, state),
+              ),
               ListTile(
                 title: Text(
                     'Downloaded packages, ${formatBytes(state.cacheBytes)}'),
@@ -174,6 +192,57 @@ class SettingsScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SourceDialog extends StatefulWidget {
+  final String current;
+
+  const _SourceDialog({required this.current});
+
+  @override
+  State<_SourceDialog> createState() => _SourceDialogState();
+}
+
+class _SourceDialogState extends State<_SourceDialog> {
+  late final _text = TextEditingController(text: widget.current);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Skin list address'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Only change this if the list has moved. '
+              'Use owner/name from GitHub or an https link.'),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _text,
+            autocorrect: false,
+            keyboardType: TextInputType.url,
+            onSubmitted: (v) => Navigator.pop(context, v),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, CatalogApi.defaultSource),
+          child: const Text('Use default'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _text.text),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

@@ -158,7 +158,39 @@ class AppState extends ChangeNotifier {
     super.dispose();
   }
 
+  String _listSource = CatalogApi.defaultSource;
+
+  /// Where the skin list comes from. Changing it lets the app follow the list
+  /// to a new home without an app update.
+  String get listSource => _listSource;
+
+  /// Returns an error message, or null when the new address works. An address
+  /// that does not work is not kept. Empty means the default.
+  Future<String?> setListSource(String value) async {
+    if (_syncing) return 'A sync is already running';
+    final next = value.trim().isEmpty ? CatalogApi.defaultSource : value.trim();
+    if (CatalogApi.urlsFor(next).isEmpty) {
+      return 'Enter owner/name or an https link';
+    }
+    final before = _listSource;
+    _listSource = next;
+    final error = await reloadCatalog();
+    if (error != null) {
+      _listSource = before;
+      notifyListeners();
+      return error;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (next == CatalogApi.defaultSource) {
+      await prefs.remove('list_source');
+    } else {
+      await prefs.setString('list_source', next);
+    }
+    return null;
+  }
+
   void _loadFromPrefs(SharedPreferences prefs) {
+    _listSource = prefs.getString('list_source') ?? CatalogApi.defaultSource;
     _favorites = _decodeList(prefs.getString('favorites'))
         .map((e) => Favorite.fromJson(e))
         .toList();
@@ -276,7 +308,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     String? error;
     try {
-      _catalog = await CatalogApi.sync(_catalog?.generated);
+      _catalog = await CatalogApi.sync(_catalog?.generated, _listSource);
       _loadError = null;
     } on SocketException {
       error = 'No internet connection';
