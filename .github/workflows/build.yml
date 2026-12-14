@@ -1,0 +1,74 @@
+name: Build and verify
+
+# Manual only: pushes never start a build. Testing happens on a real phone.
+on:
+  workflow_dispatch:
+    inputs:
+      release: {description: "Publish the APK as a release", type: boolean, default: false}
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: 17}
+      - uses: subosito/flutter-action@v2
+        with: {channel: stable, flutter-version: 3.47.9, cache: true}
+      - run: flutter pub get
+
+      - name: Configure release signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/upload-keystore.jks
+            printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
+          else
+            echo "::warning::No signing secrets; this APK uses a throwaway debug key."
+          fi
+
+      # A problem here is reported in the summary instead of failing the run, so
+      # no failure mail goes out. Publishing still needs all three to pass.
+      - id: analyze
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos
+      - id: test
+        continue-on-error: true
+        run: flutter test
+      - id: apk
+        continue-on-error: true
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+      - name: Summary
+        run: |
+          echo "analyze: ${{ steps.analyze.outcome }}, test: ${{ steps.test.outcome }}, build: ${{ steps.apk.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: ${{ steps.apk.outcome == 'success' }}
+        name: Check the Shizuku code survived R8
+        run: bash tool/check_dex.sh build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+
+      - name: Collect APK
+        if: ${{ steps.apk.outcome == 'success' }}
+        run: |
+          V=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          mkdir out
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "out/Bang-Bang-$V-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.apk.outcome == 'success' }}
+        with: {name: apk, path: out, retention-days: 7}
+      - name: Release
+        if: inputs.release && steps.analyze.outcome == 'success' && steps.test.outcome == 'success' && steps.apk.outcome == 'success'
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          V=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          gh release create "v$V" out/*.apk --title "Bang Bang $V" --generate-notes

@@ -1,0 +1,210 @@
+package app.bangbang
+
+import app.bangbang.engine.GameTarget
+import app.bangbang.engine.GameEngine
+import app.bangbang.shizuku.ShizukuManager
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+class MainActivity : FlutterActivity() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** Notifies Flutter whenever the Activity resumes (e.g. user returns from Settings). */
+    private var resumeEventSink: EventChannel.EventSink? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "app.bangbang/lifecycle"
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                resumeEventSink = events
+            }
+            override fun onCancel(arguments: Any?) {
+                resumeEventSink = null
+            }
+        })
+        ShizukuManager.onChange = {
+            runOnUiThread { resumeEventSink?.success("shizuku") }
+        }
+        GameEngine.init(applicationContext)
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "app.bangbang/engine"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "findGame" -> scope.launch {
+                    runCatching { GameEngine.findGame() }
+                        .onSuccess { result.success(gameToMap(it)) }
+                        .onFailure { result.error("ENGINE", it.message, null) }
+                }
+
+                "storageGranted" -> result.success(GameEngine.storageGranted())
+
+                "openStorageSettings" -> {
+                    GameEngine.openStorageSettings()
+                    result.success(true)
+                }
+
+                "shizukuState" -> result.success(shizukuStateName())
+
+                "shizukuDetail" -> result.success(ShizukuManager.detail)
+
+                "requestShizukuPermission" -> {
+                    ShizukuManager.requestPermission(applicationContext)
+                    result.success(true)
+                }
+
+                "bindShizuku" -> {
+                    ShizukuManager.bind(applicationContext)
+                    result.success(true)
+                }
+
+                "downloadFile" -> scope.launch {
+                    val url = call.argument<String>("url") ?: ""
+                    val path = call.argument<String>("path") ?: ""
+                    if (url.isBlank() || path.isBlank()) {
+                        result.error("ARGS", "url and path are required", null)
+                        return@launch
+                    }
+                    runCatching {
+                        GameEngine.downloadFile(
+                            url, File(path),
+                            blobSha = call.argument<String>("blobSha")
+                        )
+                    }
+                        .onSuccess { result.success(it) }
+                        .onFailure { result.error("DOWNLOAD", it.message, null) }
+                }
+
+                "unzip" -> scope.launch {
+                    val source = call.argument<String>("source") ?: ""
+                    val target = call.argument<String>("target") ?: ""
+                    if (source.isBlank() || target.isBlank()) {
+                        result.error("ARGS", "source and target are required", null)
+                        return@launch
+                    }
+                    runCatching { GameEngine.unzip(File(source), File(target)) }
+                        .onSuccess { result.success(true) }
+                        .onFailure { result.error("UNZIP", it.message, null) }
+                }
+
+                "deleteFolder" -> scope.launch {
+                    val path = call.argument<String>("path") ?: ""
+                    if (path.isBlank()) {
+                        result.error("ARGS", "path is required", null)
+                        return@launch
+                    }
+                    runCatching { GameEngine.deleteFolder(File(path)) }
+                        .onSuccess { result.success(true) }
+                        .onFailure { result.error("DELETE", it.message, null) }
+                }
+
+                "deleteFiles" -> scope.launch {
+                    val paths = call.argument<List<String>>("paths") ?: emptyList()
+                    if (paths.isEmpty()) {
+                        result.success(true)
+                        return@launch
+                    }
+                    runCatching { GameEngine.deleteFiles(paths.map(::File)) }
+                        .onSuccess { result.success(true) }
+                        .onFailure { result.error("DELETE", it.message, null) }
+                }
+
+                "listZipEntries" -> scope.launch {
+                    val path = call.argument<String>("path") ?: ""
+                    if (path.isBlank()) {
+                        result.error("ARGS", "path is required", null)
+                        return@launch
+                    }
+                    runCatching {
+                        GameEngine.listZipEntries(File(path))
+                            .map { listOf<Any>(it.first, it.second) }
+                    }
+                        .onSuccess { result.success(it) }
+                        .onFailure { result.error("ZIP", it.message, null) }
+                }
+
+                "clearRepairMarkers" -> scope.launch {
+                    val assetsDir = call.argument<String>("assetsDir") ?: ""
+                    val dataDir = call.argument<String>("dataDir") ?: ""
+                    if (assetsDir.isBlank() || dataDir.isBlank()) {
+                        result.error("ARGS", "assetsDir and dataDir are required", null)
+                        return@launch
+                    }
+                    runCatching {
+                        GameEngine.clearRepairMarkers(
+                            GameTarget(
+                                packageName = "",
+                                assetsDir = File(assetsDir),
+                                dataDir = File(dataDir)
+                            )
+                        )
+                    }
+                        .onSuccess { result.success(true) }
+                        .onFailure { result.error("MARKERS", it.message, null) }
+                }
+
+                "gameRunning" -> scope.launch {
+                    runCatching { GameEngine.gameRunning() }
+                        .onSuccess { result.success(it) }
+                        .onFailure { result.error("GAME", it.message, null) }
+                }
+
+                "stopGame" -> scope.launch {
+                    runCatching { GameEngine.stopGame() }
+                        .onSuccess { result.success(it) }
+                        .onFailure { result.error("GAME", it.message, null) }
+                }
+
+                "openGame" -> result.success(runCatching { GameEngine.openGame() }.getOrDefault(false))
+
+                "appVersion" -> result.success(BuildConfig.VERSION_NAME)
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ShizukuManager.refresh(applicationContext)
+        // Tell Flutter the app is in foreground so it can re-check storage/env.
+        resumeEventSink?.success("resume")
+    }
+
+    override fun onDestroy() {
+        ShizukuManager.onChange = null
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun shizukuStateName(): String = when (ShizukuManager.state) {
+        ShizukuManager.State.Bound -> "bound"
+        ShizukuManager.State.Idle -> "idle"
+        ShizukuManager.State.NoPermission -> "no_permission"
+        ShizukuManager.State.Unavailable -> "unavailable"
+        ShizukuManager.State.Failed -> "failed"
+    }
+
+    private fun gameToMap(game: GameTarget?): Map<String, String>? =
+        game?.let {
+            mapOf(
+                "packageName" to it.packageName,
+                "assetsDir" to it.assetsDir.absolutePath,
+                "dataDir" to it.dataDir.absolutePath
+            )
+        }
+}
