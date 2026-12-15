@@ -90,6 +90,9 @@ class AppState extends ChangeNotifier {
   List<History> _history = [];
   Set<String> _injectedCosmetics = {};
 
+  /// heroId -> skin id of the slot skin the user owns (0 = none of them).
+  Map<int, int> _slotChoices = {};
+
   OperationState _operation = const OperationState();
   OperationState get operation => _operation;
 
@@ -200,6 +203,10 @@ class AppState extends ChangeNotifier {
     _history = _decodeList(prefs.getString('history'))
         .map((e) => History.fromJson(e))
         .toList();
+    _slotChoices = {
+      for (final e in _decodeList(prefs.getString('slot_choices')))
+        if (e['hero'] is int && e['slot'] is int) e['hero'] as int: e['slot'] as int,
+    };
     _injectedCosmetics = _decodeList(prefs.getString('injected_cosmetics'))
         .map((e) => e['key'] as String? ?? '')
         .where((k) => k.isNotEmpty)
@@ -463,6 +470,7 @@ class AppState extends ChangeNotifier {
     Favorite fav, {
     required int index,
     required int count,
+    String restoreSc = '',
   }) async {
     final key = _skinKey(fav);
     void report(int step, String label) {
@@ -533,6 +541,7 @@ class AppState extends ChangeNotifier {
         skinImage: fav.skinImage,
         skinSc: sc,
         files: entries,
+        restoreSc: restoreSc,
       ));
       _addHistory(fav);
     } catch (e) {
@@ -612,7 +621,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> injectSkinToSkin(
-      HeroEntry hero, String fromSkin, String toSkin, String sc) async {
+      HeroEntry hero, String fromSkin, String toSkin, String sc,
+      {String restoreSc = ''}) async {
     if (_operation.running) return;
     final label = '$fromSkin → $toSkin';
     _operation = OperationState(
@@ -631,7 +641,7 @@ class AppState extends ChangeNotifier {
           skinName: label,
           skinImage: '',
           skinSc: sc,
-        ), index: 0, count: 1);
+        ), index: 0, count: 1, restoreSc: restoreSc);
         _finishSingle('Installed: $label');
       } finally {
         _releaseOpLock();
@@ -640,6 +650,20 @@ class AppState extends ChangeNotifier {
       _operation = _failure(e);
     }
     notifyListeners();
+  }
+
+  /// The slot skin remembered for [heroId], or null if never picked.
+  int? slotChoice(int heroId) => _slotChoices[heroId];
+
+  Future<void> setSlotChoice(int heroId, int slotSkinId) async {
+    _slotChoices = {..._slotChoices, heroId: slotSkinId};
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'slot_choices',
+      jsonEncode([
+        for (final e in _slotChoices.entries) {'hero': e.key, 'slot': e.value}
+      ]),
+    );
   }
 
   Future<void> injectSkinFromFavorite(Favorite fav) async {
@@ -797,6 +821,17 @@ class AppState extends ChangeNotifier {
   List<Favorite> _restoreTargets() {
     final byHero = <int, Favorite>{};
     for (final entry in _manifest) {
+      if (entry.restoreSc.isNotEmpty) {
+        // Skin to skin install: put the slot skin back from its backup package.
+        byHero[entry.heroId] = Favorite(
+          heroName: entry.heroName,
+          heroId: entry.heroId,
+          skinName: 'Restore ${entry.skinName}',
+          skinImage: entry.skinImage,
+          skinSc: entry.restoreSc,
+        );
+        continue;
+      }
       final match = _favorites.where(
         (f) => f.heroId == entry.heroId && f.skinName == entry.skinName,
       );

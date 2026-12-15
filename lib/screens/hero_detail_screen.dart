@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/install_plan.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_image.dart';
@@ -376,7 +377,89 @@ class _SkinTile extends StatelessWidget {
           state.addFavorite(hero, skin.name, skin.image, sc);
         }
       },
-      onAction: () => state.injectSkin(hero, skin.name, skin.image, sc),
+      onAction: () => _install(context, state),
+    );
+  }
+
+  Future<void> _install(BuildContext context, AppState state) async {
+    final plan = installPlanFor(hero, skin.id);
+    if (!plan.needsChoice) {
+      return state.injectSkin(hero, skin.name, skin.image,
+          _skinLink(hero, skin));
+    }
+    final picked = await _pickSlot(context, state, plan);
+    if (picked == null) return;
+    await state.setSlotChoice(hero.heroInfo.id, picked);
+    final slot = plan.slotFor(picked);
+    if (slot != null) {
+      final from = _skinForId(hero, slot.slotSkinId);
+      return state.injectSkinToSkin(
+          hero, from?.name ?? 'Owned skin', skin.name, slot.targetSc,
+          restoreSc: slot.restoreSc);
+    }
+    if (plan.defaultSc.isEmpty) return;
+    return state.injectSkin(hero, skin.name, skin.image, plan.defaultSc);
+  }
+
+  /// Slot skin id, 0 for "None of these", null when dismissed.
+  Future<int?> _pickSlot(
+      BuildContext context, AppState state, InstallPlan plan) {
+    final remembered = state.slotChoice(hero.heroInfo.id);
+    return showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) {
+        final cs = context.colors;
+        final noDefault = plan.defaultSc.isEmpty;
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text('Which of these do you own?',
+                      style: Theme.of(context).textTheme.titleMedium),
+                ),
+                for (final s in plan.slots)
+                  Builder(builder: (context) {
+                    final skin = _skinForId(hero, s.slotSkinId);
+                    return ListTile(
+                      leading: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: AppImage(url: skin?.image ?? ''),
+                        ),
+                      ),
+                      title: Text(skin?.name ?? 'Unknown skin'),
+                      selected: remembered == s.slotSkinId,
+                      trailing: remembered == s.slotSkinId
+                          ? Icon(Icons.check_rounded, color: cs.primary)
+                          : null,
+                      onTap: () => Navigator.pop(context, s.slotSkinId),
+                    );
+                  }),
+                ListTile(
+                  leading: const SizedBox(
+                      width: 48, height: 48, child: Icon(Icons.block_rounded)),
+                  title: const Text('None of these'),
+                  subtitle: noDefault ? const Text('Needs one of these skins') : null,
+                  enabled: !noDefault,
+                  selected: remembered == 0,
+                  trailing: remembered == 0
+                      ? Icon(Icons.check_rounded, color: cs.primary)
+                      : null,
+                  onTap: noDefault ? null : () => Navigator.pop(context, 0),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -401,17 +484,23 @@ class _TransformsTab extends StatelessWidget {
         ),
       );
     }
+    // One tile per target: group.first -> each of group[1..].
+    final pairs = [
+      for (final g in groups)
+        for (final t in g.skip(1)) (g.first, t),
+    ];
     return sliverCentered(
       SliverList.separated(
-        itemCount: groups.length,
+        itemCount: pairs.length,
         separatorBuilder: (_, __) => const SizedBox(height: 4),
         itemBuilder: (context, i) {
-          final group = groups[i];
+          final (slot, target) = pairs[i];
           return _TransformTile(
             hero: hero,
-            from: _skinForId(hero, group.first.skinInfo),
-            to: _skinForId(hero, group.last.skinInfo),
-            sc: group.last.sc,
+            from: _skinForId(hero, slot.skinInfo),
+            to: _skinForId(hero, target.skinInfo),
+            sc: target.sc,
+            restoreSc: slot.sc,
           );
         },
       ),
@@ -424,12 +513,14 @@ class _TransformTile extends StatelessWidget {
   final Skin? from;
   final Skin? to;
   final String sc;
+  final String restoreSc;
 
   const _TransformTile({
     required this.hero,
     required this.from,
     required this.to,
     required this.sc,
+    this.restoreSc = '',
   });
 
   @override
@@ -457,7 +548,8 @@ class _TransformTile extends StatelessWidget {
       progressLabel: op.stepLabel,
       enabled: !op.running,
       onAction: (f != null && t != null && sc.isNotEmpty)
-          ? () => state.injectSkinToSkin(hero, f.name, t.name, sc)
+          ? () => state.injectSkinToSkin(hero, f.name, t.name, sc,
+              restoreSc: restoreSc)
           : null,
     );
   }

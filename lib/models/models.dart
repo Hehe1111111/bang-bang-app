@@ -260,6 +260,9 @@ class InjectedSkin {
   final String skinSc;
   final List<String> files;
 
+  /// For skin to skin installs: the slot skin's backup package, used by restore.
+  final String restoreSc;
+
   const InjectedSkin({
     this.heroName = '',
     this.heroId = 0,
@@ -267,6 +270,7 @@ class InjectedSkin {
     this.skinImage = '',
     this.skinSc = '',
     this.files = const [],
+    this.restoreSc = '',
   });
 
   factory InjectedSkin.fromJson(Map<String, dynamic> json) => InjectedSkin(
@@ -275,6 +279,7 @@ class InjectedSkin {
         skinName: json['skinName'] as String? ?? '',
         skinImage: json['skinImage'] as String? ?? '',
         skinSc: json['skinSc'] as String? ?? '',
+        restoreSc: json['restoreSc'] as String? ?? '',
         // Older manifests stored {path, sha256} maps; accept both shapes.
         files: (json['files'] as List? ?? const [])
             .map((e) => e is String
@@ -290,6 +295,7 @@ class InjectedSkin {
         'skinName': skinName,
         'skinImage': skinImage,
         'skinSc': skinSc,
+        'restoreSc': restoreSc,
         'files': files,
       };
 }
