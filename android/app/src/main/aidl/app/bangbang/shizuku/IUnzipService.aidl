@@ -12,6 +12,8 @@ interface IUnzipService {
     boolean isRunning(String pkg) = 5;
     /** Force-stops [pkg] and waits; true once no process is left. */
     boolean stopApp(String pkg) = 6;
+    /** Copies srcs[i] to dsts[i] (parents created, overwrite); false where the source is missing. */
+    boolean[] copyFiles(in String[] srcs, in String[] dsts) = 7;
     /** Transaction code reserved by Shizuku for tearing a user service down. */
     void destroy() = 16777114;
 }

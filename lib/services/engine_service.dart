@@ -109,6 +109,17 @@ class EngineService {
     return result ?? false;
   }
 
+  /// Copies src[i] to dst[i] (overwrite). An entry is false when its source
+  /// does not exist.
+  static Future<List<bool>> copyFiles(
+      List<String> src, List<String> dst) async {
+    if (src.isEmpty) return const [];
+    final result = await _channel
+        .invokeMethod<List<dynamic>>('copyFiles', {'src': src, 'dst': dst})
+        .timeout(const Duration(minutes: 3));
+    return (result ?? const []).map((e) => e == true).toList();
+  }
+
   static Future<List<(String, int)>> listZipEntries(String path) async {
     final result = await _channel.invokeMethod<List<dynamic>>(
       'listZipEntries',
@@ -139,6 +150,13 @@ class EngineService {
 
   static Future<String> appVersion() async =>
       await _channel.invokeMethod<String>('appVersion') ?? '';
+
+  /// Backups of the game's own files that skin packages overwrite.
+  static Future<Directory> originalsDir() async {
+    final base = await getExternalStorageDirectory();
+    return Directory(
+        '${base?.path ?? '/storage/emulated/0/Android/data/app.bangbang/files'}/bb_originals');
+  }
 
   static Future<Directory> cacheDir() async {
     final base = await getExternalStorageDirectory();

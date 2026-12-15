@@ -516,6 +516,7 @@ class AppState extends ChangeNotifier {
 
       report(3, 'Extracting files');
       await _closeGame();
+      await _backupOriginals(game, entries);
       extractionStarted = true;
       final uz = await EngineService.unzip(zip.path, game.assetsDir);
       if (!uz.ok) {
@@ -537,7 +538,7 @@ class AppState extends ChangeNotifier {
       _addHistory(fav);
     } catch (e) {
       if (extractionStarted) {
-        await _deleteAssetFiles(game, entries);
+        await _restoreOrDelete(game, entries);
       }
       if (e is! _Cancelled) await _deleteCachedZip(zip);
       rethrow;
@@ -559,7 +560,90 @@ class AppState extends ChangeNotifier {
         .where((p) => !next.contains(p) && !referencedByOtherHeroes.contains(p))
         .toList();
     if (stale.isEmpty) return;
-    await _deleteAssetFiles(game, stale);
+    await _restoreOrDelete(game, stale);
+  }
+
+  // Backups of the game's own files. Index: {"orig": [paths backed up],
+  // "new": [paths that did not exist before a skin added them]}.
+  Future<File> _originalsIndex() async =>
+      File('${(await EngineService.originalsDir()).path}/index.json');
+
+  Future<({Set<String> orig, Set<String> added})> _loadOriginals() async {
+    try {
+      final f = await _originalsIndex();
+      if (f.existsSync()) {
+        final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+        return (
+          orig: {...(m['orig'] as List? ?? const []).cast<String>()},
+          added: {...(m['new'] as List? ?? const []).cast<String>()},
+        );
+      }
+    } catch (_) {}
+    return (orig: <String>{}, added: <String>{});
+  }
+
+  Future<void> _saveOriginals(Set<String> orig, Set<String> added) async {
+    final f = await _originalsIndex();
+    await f.parent.create(recursive: true);
+    await f.writeAsString(
+        jsonEncode({'orig': orig.toList(), 'new': added.toList()}));
+  }
+
+  /// Copies the game's own version of every file the package is about to
+  /// overwrite, unless it is already backed up or was put there by a skin.
+  Future<void> _backupOriginals(GameTarget game, List<String> entries) async {
+    final idx = await _loadOriginals();
+    final installed = _manifest.expand((m) => m.files).toSet();
+    final todo = entries
+        .where((p) =>
+            !p.endsWith('/') &&
+            !idx.orig.contains(p) &&
+            !idx.added.contains(p) &&
+            !installed.contains(p))
+        .toList();
+    if (todo.isEmpty) return;
+    final dir = (await EngineService.originalsDir()).path;
+    final had = await EngineService.copyFiles(
+      todo.map((p) => '${game.assetsDir}/$p').toList(),
+      todo.map((p) => '$dir/$p').toList(),
+    );
+    for (var i = 0; i < todo.length; i++) {
+      (i < had.length && had[i] ? idx.orig : idx.added).add(todo[i]);
+    }
+    await _saveOriginals(idx.orig, idx.added);
+  }
+
+  /// Puts the game's own file back, deletes files a skin added, and leaves
+  /// anything without backup info alone (installed before backups existed).
+  Future<void> _restoreOrDelete(GameTarget game, Iterable<String> paths) async {
+    try {
+      final idx = await _loadOriginals();
+      final dir = (await EngineService.originalsDir()).path;
+      final restore = paths.where(idx.orig.contains).toList();
+      final remove = paths.where(idx.added.contains).toList();
+      if (restore.isNotEmpty) {
+        final ok = await EngineService.copyFiles(
+          restore.map((p) => '$dir/$p').toList(),
+          restore.map((p) => '${game.assetsDir}/$p').toList(),
+        );
+        final done = <String>[
+          for (var i = 0; i < restore.length; i++)
+            if (i < ok.length && ok[i]) restore[i]
+        ];
+        for (final p in done) {
+          idx.orig.remove(p);
+          try {
+            final b = File('$dir/$p');
+            if (b.existsSync()) await b.delete();
+          } catch (_) {}
+        }
+      }
+      if (remove.isNotEmpty) {
+        await _deleteAssetFiles(game, remove);
+        idx.added.removeAll(remove);
+      }
+      await _saveOriginals(idx.orig, idx.added);
+    } catch (_) {}
   }
 
   Future<void> _deleteAssetFiles(GameTarget game, Iterable<String> paths) async {

@@ -123,6 +123,24 @@ class MainActivity : FlutterActivity() {
                         .onFailure { result.error("DELETE", it.message, null) }
                 }
 
+                "copyFiles" -> scope.launch {
+                    val src = call.argument<List<String>>("src") ?: emptyList()
+                    val dst = call.argument<List<String>>("dst") ?: emptyList()
+                    if (src.size != dst.size) {
+                        result.error("ARGS", "src and dst must match", null)
+                        return@launch
+                    }
+                    if (src.isEmpty()) {
+                        result.success(emptyList<Boolean>())
+                        return@launch
+                    }
+                    runCatching {
+                        GameEngine.copyFiles(src.indices.map { File(src[it]) to File(dst[it]) })
+                    }
+                        .onSuccess { result.success(it) }
+                        .onFailure { result.error("COPY", it.message, null) }
+                }
+
                 "listZipEntries" -> scope.launch {
                     val path = call.argument<String>("path") ?: ""
                     if (path.isBlank()) {

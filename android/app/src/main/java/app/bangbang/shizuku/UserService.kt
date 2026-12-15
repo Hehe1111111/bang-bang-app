@@ -15,6 +15,8 @@ import java.util.zip.ZipFile
  * app_process, creates this class through its no-arg constructor and casts the
  * result to IBinder, so it has to be the binder itself.
  */
+private val UNITY_MAGIC = "UnityFS".toByteArray(Charsets.US_ASCII)
+
 class UserService : IUnzipService.Stub() {
 
     override fun unzip(source: String, target: String, callback: IUnzipCallback?) {
@@ -61,10 +63,30 @@ class UserService : IUnzipService.Stub() {
                     if (entry.isDirectory) {
                         outFile.mkdirs()
                     } else {
+                        // Empty or broken files would replace working game files.
+                        if (entry.size == 0L) {
+                            callback?.onProgress(0, entryName)
+                            continue
+                        }
                         outFile.parentFile?.mkdirs()
                         var written = 0L
                         zf.getInputStream(entry).use { input ->
+                            val head = ByteArray(UNITY_MAGIC.size)
+                            var headLen = 0
+                            if (entryName.endsWith(".unity3d", ignoreCase = true)) {
+                                while (headLen < head.size) {
+                                    val n = input.read(head, headLen, head.size - headLen)
+                                    if (n < 0) break
+                                    headLen += n
+                                }
+                                if (headLen < head.size || !head.contentEquals(UNITY_MAGIC)) return@use
+                            }
                             FileOutputStream(outFile).use { out ->
+                                if (headLen > 0) {
+                                    out.write(head, 0, headLen)
+                                    written += headLen
+                                    totalUncompressed += headLen
+                                }
                                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                                 var read = input.read(buffer)
                                 while (read > 0) {
@@ -78,7 +100,7 @@ class UserService : IUnzipService.Stub() {
                                 }
                             }
                         }
-                        if (entry.size >= 0L && written != entry.size) {
+                        if (written > 0L && entry.size >= 0L && written != entry.size) {
                             throw IllegalStateException(
                                 "Incomplete entry '$entryName': expected ${entry.size} bytes, wrote $written"
                             )
@@ -98,6 +120,21 @@ class UserService : IUnzipService.Stub() {
         return runCatching {
             deleteRecursively(File(path))
         }.getOrDefault(false)
+    }
+
+    override fun copyFiles(srcs: Array<String>, dsts: Array<String>): BooleanArray {
+        require(srcs.size == dsts.size) { "Mismatched copy lists" }
+        return BooleanArray(srcs.size) { i ->
+            val src = File(srcs[i])
+            if (!src.isFile) {
+                false
+            } else {
+                val dst = File(dsts[i])
+                dst.parentFile?.mkdirs()
+                src.copyTo(dst, overwrite = true)
+                true
+            }
+        }
     }
 
     override fun getUid(): Int = Process.myUid()

@@ -29,7 +29,11 @@ sealed interface ExtractionStrategy {
     suspend fun unzip(source: File, target: File)
     suspend fun deleteFolder(path: File)
     suspend fun deleteFiles(paths: List<File>)
+    /** Copies src to dst (parents created, dst overwritten); false when src is missing. */
+    suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean>
 }
+
+private val UNITY_MAGIC = "UnityFS".toByteArray(Charsets.US_ASCII)
 
 class DirectStrategy : ExtractionStrategy {
     override suspend fun unzip(source: File, target: File) = withContext(Dispatchers.IO) {
@@ -68,10 +72,28 @@ class DirectStrategy : ExtractionStrategy {
                     outFile.mkdirs()
                     continue
                 }
+                // Empty or broken files from community packages would replace
+                // working game files, so they are skipped instead.
+                if (entry.size == 0L) continue
                 outFile.parentFile?.mkdirs()
                 var written = 0L
                 zf.getInputStream(entry).use { input ->
+                    val head = ByteArray(UNITY_MAGIC.size)
+                    var headLen = 0
+                    if (entryName.endsWith(".unity3d", ignoreCase = true)) {
+                        while (headLen < head.size) {
+                            val n = input.read(head, headLen, head.size - headLen)
+                            if (n < 0) break
+                            headLen += n
+                        }
+                        if (headLen < head.size || !head.contentEquals(UNITY_MAGIC)) return@use
+                    }
                     FileOutputStream(outFile).use { out ->
+                        if (headLen > 0) {
+                            out.write(head, 0, headLen)
+                            written += headLen
+                            totalUncompressed += headLen
+                        }
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         var read = input.read(buffer)
                         while (read > 0) {
@@ -85,7 +107,7 @@ class DirectStrategy : ExtractionStrategy {
                         }
                     }
                 }
-                if (entry.size >= 0L && written != entry.size) {
+                if (written > 0L && entry.size >= 0L && written != entry.size) {
                     throw IllegalStateException(
                         "Incomplete entry '$entryName': expected ${entry.size} bytes, wrote $written"
                     )
@@ -103,6 +125,16 @@ class DirectStrategy : ExtractionStrategy {
             paths.forEach { path -> runCatching { if (path.exists()) path.delete() } }
         }
     }
+
+    override suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean> =
+        withContext(Dispatchers.IO) {
+            pairs.map { (src, dst) ->
+                if (!src.isFile) return@map false
+                dst.parentFile?.mkdirs()
+                src.copyTo(dst, overwrite = true)
+                true
+            }
+        }
 }
 
 class ShizukuStrategy(
@@ -142,6 +174,19 @@ class ShizukuStrategy(
                 paths.forEach { path -> runCatching { service.deleteFolder(path.absolutePath) } }
             }
         } ?: throw IllegalStateException("Shizuku delete timed out")
+    }
+
+    override suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean> {
+        if (pairs.isEmpty()) return emptyList()
+        return withTimeoutOrNull(120_000L) {
+            val service = awaitService()
+            withContext(Dispatchers.IO) {
+                service.copyFiles(
+                    pairs.map { it.first.absolutePath }.toTypedArray(),
+                    pairs.map { it.second.absolutePath }.toTypedArray()
+                ).toList()
+            }
+        } ?: throw IllegalStateException("Shizuku copy timed out")
     }
 }
 
@@ -317,6 +362,11 @@ object GameEngine {
     suspend fun deleteFiles(paths: List<File>) {
         requireGameStopped()
         strategy().deleteFiles(paths)
+    }
+
+    suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean> {
+        requireGameStopped()
+        return strategy().copyFiles(pairs)
     }
 
     fun listZipEntries(zip: File): List<Pair<String, Long>> {
