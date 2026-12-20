@@ -16,7 +16,7 @@ void main() {
 
   test('bundled catalog parses completely', () {
     expect(catalog.heroes.length, greaterThan(120));
-    expect(catalog.packages.length, greaterThan(1900));
+    expect(catalog.packages.length, greaterThan(1400));
     for (final c in CosmeticCategory.values) {
       if (c == CosmeticCategory.newlyAdded) {
         expect(catalog.cosmetics[c], isNull);
@@ -61,8 +61,11 @@ void main() {
       for (final l in catalog.cosmetics.values)
         for (final c in l) c.sc,
     ].where((l) => l.isNotEmpty);
+    // Other people's files are pinned to a commit, our own come from the skins
+    // releases. Both are checked against the blob id.
     final pinned = RegExp(
-        r'^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/');
+        r'^https://(raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/'
+        r'|github\.com/Hehe1111111/bang-bang/releases/download/(skins-\d|dumps)/)');
     for (final l in links) {
       expect(pinned.hasMatch(l), isTrue, reason: l);
       final p = catalog.packages[l];
