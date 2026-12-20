@@ -16,6 +16,7 @@ class ArtworkCard extends StatelessWidget {
   final String meta;
   final bool metaWarn;
   final String warning;
+  final String description;
   final String actionLabel;
   final bool active;
   final bool unavailable;
@@ -27,6 +28,7 @@ class ArtworkCard extends StatelessWidget {
   final String progressLabel;
   final bool enabled;
   final VoidCallback? onAction;
+  final VoidCallback? onRemove;
   final bool? favorite;
   final VoidCallback? onFavorite;
 
@@ -38,6 +40,7 @@ class ArtworkCard extends StatelessWidget {
     this.meta = '',
     this.metaWarn = false,
     this.warning = '',
+    this.description = '',
     this.actionLabel = 'Install',
     this.active = false,
     this.unavailable = false,
@@ -47,6 +50,7 @@ class ArtworkCard extends StatelessWidget {
     this.progressLabel = '',
     this.enabled = true,
     this.onAction,
+    this.onRemove,
     this.favorite,
     this.onFavorite,
   });
@@ -106,6 +110,17 @@ class ArtworkCard extends StatelessWidget {
                               meta,
                               style: text.bodySmall
                                   ?.copyWith(color: context.onPanelMuted),
+                            ),
+                          if (description.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                description,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.bodySmall
+                                    ?.copyWith(color: context.onPanelMuted),
+                              ),
                             ),
                           if (note.isNotEmpty)
                             Padding(
@@ -169,6 +184,12 @@ class ArtworkCard extends StatelessWidget {
   }
 
   Widget _action() {
+    if (active && onRemove != null) {
+      return PanelButton(
+        label: 'Remove',
+        onPressed: enabled ? onRemove : null,
+      );
+    }
     if (active) {
       return const PanelButton(
         label: 'Active',

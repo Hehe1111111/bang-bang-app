@@ -1,6 +1,10 @@
 package app.bangbang.shizuku
 
 import android.os.Process
+import app.bangbang.engine.GameScope
+import app.bangbang.engine.PATCH_ENTRY
+import app.bangbang.engine.gameFingerprint
+import app.bangbang.engine.scopedCopy
 import app.bangbang.engine.SupportedGames
 import java.io.File
 import java.io.FileOutputStream
@@ -23,6 +27,10 @@ class UserService : IUnzipService.Stub() {
         val srcFile = File(source)
         val targetDir = File(target)
 
+        if (runCatching { GameScope.requireGame(target) }.isFailure) {
+            callback?.onError("Target is outside the game folder")
+            return
+        }
         if (!srcFile.exists() || srcFile.length() <= 0L) {
             callback?.onError("Source file not found or empty")
             return
@@ -52,6 +60,7 @@ class UserService : IUnzipService.Stub() {
                         throw SecurityException("Too many zip entries")
                     }
                     val entryName = entry.name
+                    if (entryName == PATCH_ENTRY) continue
                     // Prevent zip slip / path traversal
                     if (entryName.contains("..") || entryName.startsWith("/") || entryName.startsWith("\\") || File(entryName).isAbsolute) {
                         throw SecurityException("Illegal zip entry: $entryName")
@@ -60,6 +69,7 @@ class UserService : IUnzipService.Stub() {
                     if (!outFile.path.startsWith(canonicalTarget + File.separator) && outFile.path != canonicalTarget) {
                         throw SecurityException("Zip entry '$entryName' attempts path traversal")
                     }
+                    if (outFile.path == "$canonicalTarget/$PATCH_ENTRY") continue
                     if (entry.isDirectory) {
                         outFile.mkdirs()
                     } else {
@@ -118,38 +128,35 @@ class UserService : IUnzipService.Stub() {
 
     override fun deleteFolder(path: String): Boolean {
         return runCatching {
-            deleteRecursively(File(path))
+            GameScope.requireGame(path)
+            val file = File(path).canonicalFile
+            GameScope.requireGame(file.path)
+            !file.exists() || deleteRecursively(file)
         }.getOrDefault(false)
     }
 
     override fun copyFiles(srcs: Array<String>, dsts: Array<String>): BooleanArray {
         require(srcs.size == dsts.size) { "Mismatched copy lists" }
-        return BooleanArray(srcs.size) { i ->
-            val src = File(srcs[i])
-            if (!src.isFile) {
-                false
-            } else {
-                val dst = File(dsts[i])
-                dst.parentFile?.mkdirs()
-                src.copyTo(dst, overwrite = true)
-                true
-            }
-        }
+        (srcs + dsts).forEach { GameScope.requireGameOrBackup(it) }
+        return BooleanArray(srcs.size) { i -> scopedCopy(File(srcs[i]), File(dsts[i])) }
     }
+
+    override fun fileFingerprints(paths: Array<String>): Array<String> =
+        Array(paths.size) { gameFingerprint(File(paths[it])) }
 
     override fun getUid(): Int = Process.myUid()
 
     override fun probe(dir: String): Boolean = runCatching {
         val root = File(dir)
-        val created = !root.exists() && root.mkdirs()
-        val file = File(root, ".bangbang_probe")
-        val ok = runCatching {
+        if (!root.isDirectory) return@runCatching false
+        val file = File.createTempFile(".bangbang-probe-", ".tmp", root)
+        val verified = try {
             file.writeText("ok")
             file.readText() == "ok"
-        }.getOrDefault(false)
-        file.delete()
-        if (created) root.delete()
-        ok && !file.exists()
+        } finally {
+            file.delete()
+        }
+        verified && !file.exists()
     }.getOrDefault(false)
 
     override fun isRunning(pkg: String): Boolean {

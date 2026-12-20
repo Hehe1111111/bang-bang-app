@@ -14,6 +14,8 @@ interface IUnzipService {
     boolean stopApp(String pkg) = 6;
     /** Copies srcs[i] to dsts[i] (parents created, overwrite); false where the source is missing. */
     boolean[] copyFiles(in String[] srcs, in String[] dsts) = 7;
+    /** Size and CRC of each game file; empty when missing. */
+    String[] fileFingerprints(in String[] paths) = 8;
     /** Transaction code reserved by Shizuku for tearing a user service down. */
     void destroy() = 16777114;
 }

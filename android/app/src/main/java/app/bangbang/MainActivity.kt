@@ -58,17 +58,19 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
 
-                "shizukuState" -> result.success(shizukuStateName())
-
-                "shizukuDetail" -> result.success(ShizukuManager.detail)
+                "shizukuStatus" -> result.success(
+                    listOf(ShizukuManager.state.wireName, ShizukuManager.detail)
+                )
 
                 "requestShizukuPermission" -> {
-                    ShizukuManager.requestPermission(applicationContext)
+                    ShizukuManager.requestPermission()
                     result.success(true)
                 }
 
+                "openShizuku" -> result.success(ShizukuManager.open())
+
                 "bindShizuku" -> {
-                    ShizukuManager.bind(applicationContext)
+                    ShizukuManager.refresh()
                     result.success(true)
                 }
 
@@ -141,6 +143,31 @@ class MainActivity : FlutterActivity() {
                         .onFailure { result.error("COPY", it.message, null) }
                 }
 
+                "stageSkin" -> scope.launch {
+                    val zip = File(call.argument<String>("zip").orEmpty())
+                    val target = File(call.argument<String>("target").orEmpty())
+                    val files = call.argument<List<String>>("files")?.toSet()
+                    runCatching { GameEngine.stageSkin(zip, target, files) }
+                        .onSuccess { result.success(it) }
+                        .onFailure { result.error("ZIP", it.message, null) }
+                }
+
+                "fileFingerprints" -> scope.launch {
+                    val paths = call.argument<List<String>>("paths").orEmpty()
+                    runCatching { GameEngine.fileFingerprints(paths.map(::File)) }
+                        .onSuccess { result.success(it) }
+                        .onFailure { result.error("FILES", it.message, null) }
+                }
+
+                "patchAtlas" -> scope.launch {
+                    val original = File(call.argument<String>("original").orEmpty())
+                    val output = File(call.argument<String>("output").orEmpty())
+                    val runs = call.argument<List<List<Map<String, Any>>>>("runs").orEmpty()
+                    runCatching { GameEngine.patchAtlas(original, output, runs) }
+                        .onSuccess { result.success(it) }
+                        .onFailure { result.error("PATCH", it.message, null) }
+                }
+
                 "listZipEntries" -> scope.launch {
                     val path = call.argument<String>("path") ?: ""
                     if (path.isBlank()) {
@@ -198,7 +225,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        ShizukuManager.refresh(applicationContext)
+        ShizukuManager.refresh()
         // Tell Flutter the app is in foreground so it can re-check storage/env.
         resumeEventSink?.success("resume")
     }
@@ -207,14 +234,6 @@ class MainActivity : FlutterActivity() {
         ShizukuManager.onChange = null
         scope.cancel()
         super.onDestroy()
-    }
-
-    private fun shizukuStateName(): String = when (ShizukuManager.state) {
-        ShizukuManager.State.Bound -> "bound"
-        ShizukuManager.State.Idle -> "idle"
-        ShizukuManager.State.NoPermission -> "no_permission"
-        ShizukuManager.State.Unavailable -> "unavailable"
-        ShizukuManager.State.Failed -> "failed"
     }
 
     private fun gameToMap(game: GameTarget?): Map<String, String>? =

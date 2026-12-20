@@ -37,16 +37,17 @@ class EngineService {
     await _channel.invokeMethod<void>('openStorageSettings');
   }
 
-  static Future<String> shizukuState() async {
-    final result = await _channel.invokeMethod<String>('shizukuState');
-    return result ?? 'unavailable';
+  static Future<({String state, String detail})> shizukuStatus() async {
+    final result = await _channel.invokeListMethod<String>('shizukuStatus');
+    return (state: result?[0] ?? 'waiting', detail: result?[1] ?? '');
   }
-
-  static Future<String> shizukuDetail() async =>
-      await _channel.invokeMethod<String>('shizukuDetail') ?? '';
 
   static Future<void> requestShizukuPermission() async {
     await _channel.invokeMethod<void>('requestShizukuPermission');
+  }
+
+  static Future<void> openShizuku() async {
+    await _channel.invokeMethod<void>('openShizuku');
   }
 
   static Future<void> bindShizuku() async {
@@ -120,6 +121,34 @@ class EngineService {
     return (result ?? const []).map((e) => e == true).toList();
   }
 
+  static Future<({List<String> files, String? patch})> stageSkin(
+      String zip, String target, {List<String>? files}) async {
+    final result = await _channel.invokeMapMethod<String, dynamic>(
+        'stageSkin', {'zip': zip, 'target': target, 'files': files});
+    return (
+      files: (result?['files'] as List? ?? const []).cast<String>(),
+      patch: result?['patch'] as String?,
+    );
+  }
+
+  static Future<List<String?>> fileFingerprints(List<String> paths) async {
+    if (paths.isEmpty) return [];
+    final result = await _channel.invokeListMethod<String?>(
+        'fileFingerprints', {'paths': paths});
+    if (result == null || result.length != paths.length) {
+      throw StateError('Could not read game file fingerprints');
+    }
+    return result;
+  }
+
+  static Future<bool> patchAtlas(
+      String original, String output, List<List<dynamic>> runs) async =>
+      await _channel.invokeMethod<bool>('patchAtlas', {
+        'original': original,
+        'output': output,
+        'runs': runs,
+      }) ?? false;
+
   static Future<List<(String, int)>> listZipEntries(String path) async {
     final result = await _channel.invokeMethod<List<dynamic>>(
       'listZipEntries',
@@ -150,6 +179,14 @@ class EngineService {
 
   static Future<String> appVersion() async =>
       await _channel.invokeMethod<String>('appVersion') ?? '';
+
+  static Future<Directory> skinStage() async {
+    final base = await getExternalStorageDirectory();
+    if (base == null) throw StateError('External app storage is unavailable');
+    final root = Directory('${base.path}/bb_skin_stage');
+    await root.create(recursive: true);
+    return root.createTemp('skin-');
+  }
 
   /// Backups of the game's own files that skin packages overwrite.
   static Future<Directory> originalsDir() async {

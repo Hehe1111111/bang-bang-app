@@ -144,6 +144,30 @@ class DefaultSkin {
       );
 }
 
+class CustomSkin {
+  final String name;
+  final String author;
+  final String note;
+  final String image;
+  final String sc;
+
+  const CustomSkin({
+    this.name = '',
+    this.author = '',
+    this.note = '',
+    this.image = '',
+    this.sc = '',
+  });
+
+  factory CustomSkin.fromJson(Map<String, dynamic> json) => CustomSkin(
+        name: json['name'] as String? ?? '',
+        author: json['author'] as String? ?? '',
+        note: json['note'] as String? ?? '',
+        image: json['image'] as String? ?? '',
+        sc: json['sc'] as String? ?? '',
+      );
+}
+
 class SkinToSkin {
   final int skinInfo;
   final String sc;
@@ -162,6 +186,7 @@ class HeroEntry {
   final List<Skin> skins;
   final List<DefaultSkin> defaultSkins;
   final List<List<SkinToSkin>> skinToSkin;
+  final List<CustomSkin> customSkins;
 
   const HeroEntry({
     this.heroInfo = const HeroInfo(),
@@ -169,6 +194,7 @@ class HeroEntry {
     this.skins = const [],
     this.defaultSkins = const [],
     this.skinToSkin = const [],
+    this.customSkins = const [],
   });
 
   factory HeroEntry.fromJson(Map<String, dynamic> json) => HeroEntry(
@@ -188,6 +214,9 @@ class HeroEntry {
             .map((group) => (group as List)
                 .map((e) => SkinToSkin.fromJson(e as Map<String, dynamic>))
                 .toList())
+            .toList(),
+        customSkins: (json['customSkins'] as List? ?? const [])
+            .map((e) => CustomSkin.fromJson(e as Map<String, dynamic>))
             .toList(),
       );
 }
@@ -259,6 +288,11 @@ class InjectedSkin {
   final String skinImage;
   final String skinSc;
   final List<String> files;
+  final Map<String, dynamic> patch;
+  final String cachedZip;
+
+  Map<String, dynamic> get patchFiles =>
+      patch['files'] as Map<String, dynamic>? ?? const {};
 
   const InjectedSkin({
     this.heroName = '',
@@ -267,6 +301,8 @@ class InjectedSkin {
     this.skinImage = '',
     this.skinSc = '',
     this.files = const [],
+    this.patch = const {},
+    this.cachedZip = '',
   });
 
   factory InjectedSkin.fromJson(Map<String, dynamic> json) => InjectedSkin(
@@ -275,6 +311,8 @@ class InjectedSkin {
         skinName: json['skinName'] as String? ?? '',
         skinImage: json['skinImage'] as String? ?? '',
         skinSc: json['skinSc'] as String? ?? '',
+        patch: json['patch'] as Map<String, dynamic>? ?? const {},
+        cachedZip: json['cachedZip'] as String? ?? '',
         // Older manifests stored {path, sha256} maps; accept both shapes.
         files: (json['files'] as List? ?? const [])
             .map((e) => e is String
@@ -291,6 +329,8 @@ class InjectedSkin {
         'skinImage': skinImage,
         'skinSc': skinSc,
         'files': files,
+        if (patch.isNotEmpty) 'patch': patch,
+        if (cachedZip.isNotEmpty) 'cachedZip': cachedZip,
       };
 }
 

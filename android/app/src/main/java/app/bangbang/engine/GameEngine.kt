@@ -7,11 +7,15 @@ import android.os.Process
 import android.provider.Settings
 import app.bangbang.shizuku.IUnzipService
 import app.bangbang.shizuku.ShizukuManager
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
+import android.util.Base64
+import android.util.Log
+import org.json.JSONObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,10 +37,17 @@ sealed interface ExtractionStrategy {
     suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean>
 }
 
+internal const val PATCH_ENTRY = "bb_patch.json"
+
 private val UNITY_MAGIC = "UnityFS".toByteArray(Charsets.US_ASCII)
 
 class DirectStrategy : ExtractionStrategy {
-    override suspend fun unzip(source: File, target: File) = withContext(Dispatchers.IO) {
+    override suspend fun unzip(source: File, target: File) {
+        extract(source, target)
+    }
+
+    suspend fun extract(source: File, target: File, selected: Set<String>? = null) =
+        withContext(Dispatchers.IO) {
         if (!source.isFile || source.length() <= 0L) {
             throw IllegalStateException("Source file not found or empty")
         }
@@ -57,6 +68,7 @@ class DirectStrategy : ExtractionStrategy {
                     throw SecurityException("Too many zip entries")
                 }
                 val entryName = entry.name
+                if (entryName == PATCH_ENTRY || selected != null && entryName !in selected) continue
                 if (entryName.contains("..") || entryName.startsWith("/") ||
                     entryName.startsWith("\\") || File(entryName).isAbsolute
                 ) {
@@ -68,6 +80,7 @@ class DirectStrategy : ExtractionStrategy {
                 ) {
                     throw SecurityException("Zip entry '$entryName' attempts path traversal")
                 }
+                if (outFile.path == "$canonicalTarget/$PATCH_ENTRY") continue
                 if (entry.isDirectory) {
                     outFile.mkdirs()
                     continue
@@ -122,17 +135,14 @@ class DirectStrategy : ExtractionStrategy {
 
     override suspend fun deleteFiles(paths: List<File>) {
         withContext(Dispatchers.IO) {
-            paths.forEach { path -> runCatching { if (path.exists()) path.delete() } }
+            paths.forEach { path -> check(!path.exists() || path.delete()) { "Could not delete $path" } }
         }
     }
 
     override suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean> =
         withContext(Dispatchers.IO) {
             pairs.map { (src, dst) ->
-                if (!src.isFile) return@map false
-                dst.parentFile?.mkdirs()
-                src.copyTo(dst, overwrite = true)
-                true
+                scopedCopy(src, dst)
             }
         }
 }
@@ -171,7 +181,7 @@ class ShizukuStrategy(
         withTimeoutOrNull(60_000L) {
             val service = awaitService()
             withContext(Dispatchers.IO) {
-                paths.forEach { path -> runCatching { service.deleteFolder(path.absolutePath) } }
+                paths.forEach { path -> check(service.deleteFolder(path.absolutePath)) { "Could not delete $path" } }
             }
         } ?: throw IllegalStateException("Shizuku delete timed out")
     }
@@ -181,10 +191,12 @@ class ShizukuStrategy(
         return withTimeoutOrNull(120_000L) {
             val service = awaitService()
             withContext(Dispatchers.IO) {
-                service.copyFiles(
-                    pairs.map { it.first.absolutePath }.toTypedArray(),
-                    pairs.map { it.second.absolutePath }.toTypedArray()
-                ).toList()
+                pairs.chunked(128).flatMap { batch ->
+                    service.copyFiles(
+                        batch.map { it.first.absolutePath }.toTypedArray(),
+                        batch.map { it.second.absolutePath }.toTypedArray()
+                    ).toList()
+                }
             }
         } ?: throw IllegalStateException("Shizuku copy timed out")
     }
@@ -206,7 +218,7 @@ object GameEngine {
     }
 
     private fun strategy(): ExtractionStrategy =
-        if (ShizukuManager.isBound) {
+        if (ShizukuManager.shouldUseService) {
             ShizukuStrategy { ShizukuManager.awaitService() }
         } else {
             DirectStrategy()
@@ -327,13 +339,13 @@ object GameEngine {
     /** False when it cannot be known, which is only the case without Shizuku. */
     suspend fun gameRunning(): Boolean = withContext(Dispatchers.IO) {
         val pkg = findGame()?.packageName ?: return@withContext false
-        if (!ShizukuManager.isBound) return@withContext false
+        if (!ShizukuManager.shouldUseService) return@withContext false
         ShizukuManager.awaitService().isRunning(pkg)
     }
 
     suspend fun stopGame(): Boolean = withContext(Dispatchers.IO) {
         val pkg = findGame()?.packageName ?: return@withContext true
-        if (!ShizukuManager.isBound) return@withContext true
+        if (!ShizukuManager.shouldUseService) return@withContext true
         ShizukuManager.awaitService().stopApp(pkg)
     }
 
@@ -350,24 +362,107 @@ object GameEngine {
     }
 
     suspend fun unzip(source: File, target: File) {
+        GameScope.requireGame(target.absolutePath)
         requireGameStopped()
         strategy().unzip(source, target)
     }
 
     suspend fun deleteFolder(path: File) {
+        GameScope.requireGame(path.absolutePath)
         requireGameStopped()
         strategy().deleteFolder(path)
     }
 
     suspend fun deleteFiles(paths: List<File>) {
+        paths.forEach { GameScope.requireGame(it.absolutePath) }
         requireGameStopped()
         strategy().deleteFiles(paths)
     }
 
     suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean> {
+        pairs.forEach { (src, dst) ->
+            GameScope.requireGameOrBackup(src.absolutePath)
+            GameScope.requireGameOrBackup(dst.absolutePath)
+        }
         requireGameStopped()
         return strategy().copyFiles(pairs)
     }
+
+    suspend fun fileFingerprints(paths: List<File>): List<String?> = withContext(Dispatchers.IO) {
+        paths.forEach { GameScope.requireGame(it.absolutePath) }
+        if (ShizukuManager.shouldUseService) {
+            val service = ShizukuManager.awaitService()
+            paths.chunked(128).flatMap { batch ->
+                service.fileFingerprints(batch.map { it.absolutePath }.toTypedArray())
+                    .map { it.ifEmpty { null } }
+            }
+        } else {
+            paths.map { gameFingerprint(it).ifEmpty { null } }
+        }
+    }
+
+    suspend fun stageSkin(zip: File, target: File, files: Set<String>?): Map<String, Any?> =
+        withContext(Dispatchers.IO) {
+            GameScope.requireStage(target.canonicalPath)
+            val cache = File(checkNotNull(appContext?.getExternalFilesDir(null)), "skin_cache")
+            require(zip.canonicalFile.parentFile == cache.canonicalFile)
+            val patch = if (files == null) ZipFile(zip).use { archive ->
+                archive.getEntry(PATCH_ENTRY)?.let { entry ->
+                    require(entry.size in 1L..(8L * 1024 * 1024)) { "Invalid skin patch size" }
+                    val data = ByteArray(entry.size.toInt())
+                    DataInputStream(archive.getInputStream(entry)).use { input ->
+                        input.readFully(data)
+                        require(input.read() == -1) { "Invalid skin patch size" }
+                    }
+                    String(data, Charsets.UTF_8).also { parsePatch(it) }
+                }
+            } else null
+            DirectStrategy().extract(zip, target, files)
+            val extracted = target.walkTopDown().filter { it.isFile }
+                .map { it.relativeTo(target).invariantSeparatorsPath }.toList()
+            mapOf("files" to extracted, "patch" to patch)
+        }
+
+    private fun parsePatch(json: String): JSONObject {
+        val patch = JSONObject(json)
+        require(patch.getInt("v") == 1) { "Unsupported skin patch version" }
+        return patch.getJSONObject("files").also { files ->
+            files.keys().forEach { path ->
+                require(path.endsWith(".unity3d") &&
+                    path.split('/').none { it.isEmpty() || it == "." || it == ".." } &&
+                    '\\' !in path) { "Invalid patch path: $path" }
+                files.getJSONArray(path)
+            }
+        }
+    }
+
+    suspend fun patchAtlas(original: File, output: File, groups: List<List<Map<String, Any>>>): Boolean =
+        withContext(Dispatchers.IO) {
+            GameScope.requireGameOrBackup(original.canonicalPath)
+            GameScope.requireStage(output.canonicalPath)
+            val runs = groups.flatten().mapNotNull { fields ->
+                runCatching {
+                    val run = JSONObject(fields)
+                    val data = Base64.decode(run.getString("d"), Base64.DEFAULT)
+                    require(data.size == run.getInt("n"))
+                    UnityFsPatch.Run(
+                        run.getInt("o"), run.getLong("crc"),
+                        Base64.decode(run.getString("probe"), Base64.DEFAULT), data
+                    )
+                }.getOrNull()
+            }
+            if (runs.isEmpty()) return@withContext false
+            output.parentFile?.mkdirs()
+            try {
+                UnityFsPatch.rewrite(original, output, runs)
+            } catch (e: RuntimeException) {
+                Log.w("BangBangEngine", "Unsupported or invalid UnityFS atlas: ${original.name}", e)
+                false
+            } catch (e: java.io.EOFException) {
+                Log.w("BangBangEngine", "Truncated UnityFS atlas: ${original.name}", e)
+                false
+            }
+        }
 
     fun listZipEntries(zip: File): List<Pair<String, Long>> {
         if (!zip.isFile || zip.length() <= 0L) return emptyList()
@@ -380,7 +475,7 @@ object GameEngine {
                     val entry = entries.nextElement()
                     count++
                     if (count > 10_000) break
-                    if (entry.isDirectory) continue
+                    if (entry.isDirectory || entry.name == PATCH_ENTRY) continue
                     result.add(entry.name to entry.size)
                 }
                 result

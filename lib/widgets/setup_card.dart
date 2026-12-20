@@ -9,7 +9,8 @@ class SetupStep {
   final String title;
   final String message;
   final String actionLabel;
-  final VoidCallback onAction;
+  final VoidCallback? onAction;
+  final VoidCallback? onRetry;
 
   const SetupStep({
     required this.icon,
@@ -17,6 +18,7 @@ class SetupStep {
     required this.message,
     required this.actionLabel,
     required this.onAction,
+    this.onRetry,
   });
 }
 
@@ -27,9 +29,14 @@ class SetupStep {
       return null;
     case 'no_permission':
       return (label: 'Allow', run: s.requestShizukuPermission);
-    case 'idle':
+    case 'waiting':
+    case 'stopped':
+    case 'blocked':
+      return (label: 'Open Shizuku', run: s.openShizuku);
     case 'failed':
-      return (label: 'Connect', run: s.bindShizuku);
+      return (label: 'Retry', run: s.bindShizuku);
+    case 'connecting':
+      return null;
     default:
       return (label: 'Check again', run: s.refreshEnv);
   }
@@ -41,8 +48,14 @@ String shizukuLabel(AppState s) {
       return 'Connected';
     case 'no_permission':
       return 'Permission needed';
-    case 'idle':
-      return 'Not connected';
+    case 'connecting':
+      return 'Connecting';
+    case 'waiting':
+      return 'Waiting for binder';
+    case 'not_installed':
+      return 'Shizuku not installed';
+    case 'blocked':
+      return 'Permission blocked';
     case 'failed':
       return 'Connection failed';
     default:
@@ -72,28 +85,15 @@ SetupStep? nextSetupStep(AppState s) {
     );
   }
   final act = shizukuAction(s);
-  if (act == null) return null;
-  final detail = s.shizukuDetail;
-  final String title;
-  final String fallback;
-  switch (s.shizukuState) {
-    case 'no_permission':
-      title = 'Allow Shizuku';
-      fallback = 'Bang Bang needs permission from Shizuku.';
-    case 'idle':
-    case 'failed':
-      title = 'Connect Shizuku';
-      fallback = 'Connect to the running Shizuku service.';
-    default:
-      title = 'Start Shizuku';
-      fallback = 'Shizuku is not running. Start it, then check again.';
-  }
+  if (s.shizukuReady) return null;
+  final open = act?.label == 'Open Shizuku';
   return SetupStep(
     icon: Icons.shield_outlined,
-    title: title,
-    message: detail.isEmpty ? fallback : detail,
-    actionLabel: act.label,
-    onAction: () => act.run(),
+    title: shizukuLabel(s),
+    message: s.shizukuDetail,
+    actionLabel: act?.label ?? '',
+    onAction: act?.run,
+    onRetry: open ? s.bindShizuku : null,
   );
 }
 
@@ -105,10 +105,12 @@ class SetupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.colors;
-    final button = FilledButton(
-      onPressed: step.onAction,
-      child: Text(step.actionLabel),
-    );
+    final button = step.onAction == null
+        ? const SizedBox.shrink()
+        : FilledButton(
+            onPressed: step.onAction,
+            child: Text(step.actionLabel),
+          );
     final texts = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -129,7 +131,8 @@ class SetupCard extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, c) {
           // Text and button share a row while they fit.
-          final oneRow = c.maxWidth >= 340 &&
+          final oneRow = step.onRetry == null &&
+              c.maxWidth >= 340 &&
               MediaQuery.textScalerOf(context).scale(10) <= 11.5;
           final head = Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -145,8 +148,19 @@ class SetupCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               head,
-              const SizedBox(height: 8),
-              Align(alignment: Alignment.centerRight, child: button),
+              if (step.onAction != null) const SizedBox(height: 8),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                children: [
+                  if (step.onRetry != null)
+                    TextButton(
+                      onPressed: step.onRetry,
+                      child: const Text('Retry'),
+                    ),
+                  button,
+                ],
+              ),
             ],
           );
         },
@@ -163,8 +177,13 @@ class SetupBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final step = nextSetupStep(context.watch<AppState>());
-    if (step == null) return const SizedBox.shrink();
+    final state = context.watch<AppState>();
+    final step = nextSetupStep(state);
+    if (step == null) {
+      final detail = state.shizukuDetail;
+      if (!detail.contains('If game writes fail')) return const SizedBox.shrink();
+      return Padding(padding: padding, child: Text(detail));
+    }
     return Padding(padding: padding, child: SetupCard(step: step));
   }
 }

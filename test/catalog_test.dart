@@ -1,13 +1,18 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:bang_bang/api/catalog_api.dart';
 import 'package:bang_bang/models/catalog.dart';
 import 'package:bang_bang/models/models.dart';
 
 void main() {
-  final catalog = CatalogApi.decode(
-      File('assets/catalog.json.gz').readAsBytesSync(), CatalogSource.bundled);
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final bundled = File('assets/catalog.json.gz').readAsBytesSync();
+  final catalog = CatalogApi.decode(bundled, CatalogSource.bundled);
 
   test('bundled catalog parses completely', () {
     expect(catalog.heroes.length, greaterThan(120));
@@ -27,7 +32,8 @@ void main() {
       for (final l in catalog.cosmetics.values)
         for (final c in l) c.sc,
     ].where((l) => l.isNotEmpty);
-    final pinned = RegExp(r'^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/');
+    final pinned = RegExp(
+        r'^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/');
     for (final l in links) {
       expect(pinned.hasMatch(l), isTrue, reason: l);
       final p = catalog.packages[l];
@@ -43,6 +49,8 @@ void main() {
   test('the list address takes a repo, its page or an https link only', () {
     final repo = CatalogApi.urlsFor(CatalogApi.defaultSource);
     expect(repo, hasLength(2));
+    expect(
+        repo.every((url) => url.endsWith('/dist/catalog-v2.json.gz')), isTrue);
     expect(CatalogApi.urlsFor(' https://github.com/Hehe1111111/bang-bang/ '),
         repo);
     expect(CatalogApi.urlsFor('https://example.com/list.json.gz'),
@@ -50,5 +58,65 @@ void main() {
     for (final bad in ['', 'nonsense', 'http://example.com/a', 'a/b/c']) {
       expect(CatalogApi.urlsFor(bad), isEmpty, reason: bad);
     }
+  });
+
+  test('only a missing v2 catalog falls back, with an isolated cache',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('catalog-v2-test-');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    messenger.setMockMethodCallHandler(channel, (_) async => directory.path);
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(channel, null);
+      await directory.delete(recursive: true);
+    });
+
+    File cached(String name) => File('${directory.path}/$name');
+    await cached('catalog.json.gz').writeAsBytes(bundled);
+    expect((await CatalogApi.load()).source, CatalogSource.bundled);
+
+    final requests = <String>[];
+    var status = 503;
+    final mock = MockClient((request) async {
+      requests.add(request.url.path);
+      return request.url.path.endsWith('catalog-v2.json.gz')
+          ? http.Response('', status)
+          : http.Response.bytes(bundled, 200);
+    });
+    Future<Catalog> sync() => http.runWithClient(
+        () => CatalogApi.sync(null, CatalogApi.defaultSource), () => mock);
+
+    await expectLater(sync(), throwsA(contains('503')));
+    expect(requests, everyElement(endsWith('catalog-v2.json.gz')));
+    requests.clear();
+    status = 404;
+    expect((await sync()).source, CatalogSource.library);
+    expect(requests.map((path) => path.split('/').last), [
+      'catalog-v2.json.gz',
+      'catalog-v2.json.gz',
+      'catalog.json.gz',
+    ]);
+    expect(await cached('catalog-v1-fallback.json.gz').exists(), isTrue);
+    expect(await cached('catalog-v2.json.gz').exists(), isFalse);
+
+    final modern = gzip.encode(utf8.encode(jsonEncode({
+      'schema': 1,
+      'generated': '2000-01-01T00:00:00Z',
+      'heroes': [],
+      'lists': {},
+      'packages': {
+        for (var i = 0; i < 1010; i++)
+          'https://github.com/Hehe1111111/bang-bang/releases/download/skins-${i % 3 + 1}/skin-$i.zip':
+              {'size': 1},
+      },
+    })));
+    await cached('catalog-v2.json.gz').writeAsString('damaged cache');
+    final fetched = await http.runWithClient(
+      () => CatalogApi.sync(catalog.generated, CatalogApi.defaultSource),
+      () => MockClient((request) async => http.Response.bytes(modern, 200)),
+    );
+    expect(fetched.packages, hasLength(1010));
+    expect((await CatalogApi.load()).packages, hasLength(1010));
   });
 }

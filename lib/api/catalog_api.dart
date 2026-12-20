@@ -23,13 +23,13 @@ class CatalogApi {
   /// For a repo the second address serves the same file from another host.
   static List<String> urlsFor(String source) {
     var s = source.trim();
-    final link = RegExp(r'^https://github\.com/([^/]+/[^/]+?)(\.git)?/?$')
-        .firstMatch(s);
+    final link =
+        RegExp(r'^https://github\.com/([^/]+/[^/]+?)(\.git)?/?$').firstMatch(s);
     if (link != null) s = link.group(1)!;
     if (_repo.hasMatch(s)) {
       return [
-        'https://raw.githubusercontent.com/$s/main/dist/catalog.json.gz',
-        'https://cdn.jsdelivr.net/gh/$s@main/dist/catalog.json.gz',
+        'https://raw.githubusercontent.com/$s/main/dist/catalog-v2.json.gz',
+        'https://cdn.jsdelivr.net/gh/$s@main/dist/catalog-v2.json.gz',
       ];
     }
     final uri = Uri.tryParse(s);
@@ -41,29 +41,44 @@ class CatalogApi {
   static const _asset = 'assets/catalog.json.gz';
   static const _timeout = Duration(seconds: 45);
 
-  static Future<File> _cacheFile() async =>
-      File('${(await getApplicationSupportDirectory()).path}/catalog.json.gz');
+  static Future<File> _cacheFile({bool fallback = false}) async {
+    final directory = await getApplicationSupportDirectory();
+    final filename =
+        fallback ? 'catalog-v1-fallback.json.gz' : 'catalog-v2.json.gz';
+    return File('${directory.path}/$filename');
+  }
 
-  static Catalog decode(List<int> gz, CatalogSource source) =>
-      Catalog.fromJson(
+  static Catalog decode(List<int> gz, CatalogSource source) => Catalog.fromJson(
         jsonDecode(utf8.decode(gzip.decode(gz))) as Map<String, dynamic>,
         source,
       );
+
+  static Future<Catalog?> _readCache(File file) async {
+    try {
+      if (await file.exists()) {
+        return decode(await file.readAsBytes(), CatalogSource.library);
+      }
+    } catch (_) {
+      // A damaged cache must never block the app.
+    }
+    return null;
+  }
 
   static Future<Catalog> load() async {
     final data = await rootBundle.load(_asset);
     final bundled = decode(
         data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
         CatalogSource.bundled);
-    try {
-      final file = await _cacheFile();
-      if (await file.exists()) {
-        final synced = decode(await file.readAsBytes(), CatalogSource.library);
-        // An app update may ship a newer catalog than the last sync.
-        if (!synced.generated.isBefore(bundled.generated)) return synced;
+    for (final fallback in [false, true]) {
+      try {
+        final synced = await _readCache(await _cacheFile(fallback: fallback));
+        if (synced != null &&
+            (!fallback || !synced.generated.isBefore(bundled.generated))) {
+          return synced;
+        }
+      } catch (_) {
+        // A damaged cache must never block the app.
       }
-    } catch (_) {
-      // A damaged cache must never block the app; the bundled copy is complete.
     }
     return bundled;
   }
@@ -71,24 +86,45 @@ class CatalogApi {
   /// Fetches the newest catalog and caches it. A catalog older than the one in
   /// use, such as a stale copy from the second address, is not kept.
   static Future<Catalog> sync(DateTime? current, String source) async {
+    final urls = urlsFor(source);
+    final isRepo = urls.length == 2;
+    var missingV2 = false;
     Object? error;
-    for (final url in urlsFor(source)) {
-      try {
-        final response = await http.get(Uri.parse(url)).timeout(_timeout);
-        if (response.statusCode != 200) {
-          throw 'Could not get new skins (HTTP ${response.statusCode})';
+    for (final fallback in [false, true]) {
+      if (fallback && !missingV2) break;
+      for (final modernUrl in urls) {
+        final url = fallback
+            ? modernUrl.replaceFirst(
+                '/dist/catalog-v2.json.gz', '/dist/catalog.json.gz')
+            : modernUrl;
+        try {
+          final response = await http.get(Uri.parse(url)).timeout(_timeout);
+          if (response.statusCode != 200) {
+            if (isRepo &&
+                !fallback &&
+                modernUrl == urls.first &&
+                response.statusCode == 404) {
+              missingV2 = true;
+            }
+            throw 'Could not get new skins (HTTP ${response.statusCode})';
+          }
+          final catalog = decode(response.bodyBytes, CatalogSource.library);
+          final file = await _cacheFile(fallback: fallback);
+          // A v2 catalog supersedes the bundled or cached fallback regardless
+          // of generation time. Compare synced catalogs within the same version.
+          final baseline = isRepo && !fallback
+              ? (await _readCache(file))?.generated
+              : current;
+          if (baseline != null && catalog.generated.isBefore(baseline)) {
+            return await load();
+          }
+          final tmp = File('${file.path}.tmp');
+          await tmp.writeAsBytes(response.bodyBytes, flush: true);
+          await tmp.rename(file.path);
+          return catalog;
+        } catch (e) {
+          error ??= e;
         }
-        final catalog = decode(response.bodyBytes, CatalogSource.library);
-        if (current != null && catalog.generated.isBefore(current)) {
-          return await load();
-        }
-        final file = await _cacheFile();
-        final tmp = File('${file.path}.tmp');
-        await tmp.writeAsBytes(response.bodyBytes, flush: true);
-        await tmp.rename(file.path);
-        return catalog;
-      } catch (e) {
-        error ??= e;
       }
     }
     throw error ?? 'The skin list address is not valid';

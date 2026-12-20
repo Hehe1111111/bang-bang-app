@@ -43,6 +43,7 @@ class _HeroDetailScreenState extends State<HeroDetailScreen> {
       info.role,
       info.lane,
       '${hero.skins.length} skins',
+      if (hero.customSkins.isNotEmpty) '${hero.customSkins.length} custom',
     ].where((e) => e.isNotEmpty).toList();
     final cs = context.colors;
 
@@ -51,6 +52,8 @@ class _HeroDetailScreenState extends State<HeroDetailScreen> {
       case 0:
         body = _SkinsTab(hero: hero);
       case 1:
+        body = _CustomTab(hero: hero);
+      case 2:
         body = _TransformsTab(hero: hero);
       default:
         body = _AboutTab(hero: hero);
@@ -130,7 +133,7 @@ class _HeroDetailScreenState extends State<HeroDetailScreen> {
               child: Padding(
                 padding: const EdgeInsets.only(top: 8, bottom: 8),
                 child: UnderlineTabs(
-                  labels: const ['Skins', 'Transforms', 'About'],
+                  labels: const ['Skins', 'Custom', 'Transforms', 'About'],
                   selected: _tab,
                   onSelected: (i) => setState(() => _tab = i),
                 ),
@@ -377,6 +380,82 @@ class _SkinTile extends StatelessWidget {
         }
       },
       onAction: () => state.injectSkin(hero, skin.name, skin.image, sc),
+      onRemove: () => state.removeSkin(id),
+    );
+  }
+}
+
+class _CustomTab extends StatelessWidget {
+  final HeroEntry hero;
+
+  const _CustomTab({required this.hero});
+
+  @override
+  Widget build(BuildContext context) {
+    if (hero.customSkins.isEmpty) {
+      return const SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.only(top: 48),
+          child: EmptyState(
+            icon: Icons.auto_awesome_outlined,
+            title: 'No custom skins yet',
+            message: 'Community-made looks for this hero will appear here.',
+          ),
+        ),
+      );
+    }
+    return sliverCentered(
+      SliverList.separated(
+        itemCount: hero.customSkins.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 4),
+        itemBuilder: (context, i) =>
+            _CustomTile(hero: hero, custom: hero.customSkins[i]),
+      ),
+    );
+  }
+}
+
+class _CustomTile extends StatelessWidget {
+  final HeroEntry hero;
+  final CustomSkin custom;
+
+  const _CustomTile({required this.hero, required this.custom});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final op = state.operation;
+    final id = hero.heroInfo.id;
+    final sc = custom.sc;
+    final pkg = sc.isEmpty ? null : state.packageFor(sc);
+    final meta = packageMeta(pkg, sc);
+
+    return ArtworkCard(
+      title: custom.name,
+      subtitle:
+          custom.author.isEmpty ? 'Custom skin' : 'Custom skin · ${custom.author}',
+      description: custom.note,
+      imageUrl: custom.image,
+      meta: meta.text,
+      metaWarn: meta.warn,
+      warning: meta.note,
+      active: state.isActiveSkin(id, custom.name),
+      unavailable: sc.isEmpty || (pkg != null && !pkg.available),
+      quiet: sc.isEmpty,
+      busy: op.running && op.activeKey == '$id:${custom.name}',
+      progress: op.overallFraction,
+      progressLabel: op.stepLabel,
+      enabled: !op.running,
+      favorite: state.isFavorite(id, custom.name),
+      onFavorite: () {
+        if (state.isFavorite(id, custom.name)) {
+          state.removeFavorite(id, custom.name);
+        } else {
+          state.addFavorite(hero, custom.name, custom.image, sc);
+        }
+      },
+      onAction: () => state.injectSkin(hero, custom.name, custom.image, sc),
+      onRemove: () => state.removeSkin(id),
     );
   }
 }
@@ -451,6 +530,8 @@ class _TransformTile extends StatelessWidget {
       metaWarn: meta.warn,
       warning: meta.note,
       actionLabel: 'Transform',
+      active: state.isActiveSkin(hero.heroInfo.id, label),
+      onRemove: () => state.removeSkin(hero.heroInfo.id),
       unavailable: !usable || (pkg != null && !pkg.available),
       busy: op.running && op.activeKey == '${hero.heroInfo.id}:$label',
       progress: op.overallFraction,
