@@ -88,6 +88,7 @@ class AppState extends ChangeNotifier {
 
   List<Favorite> _favorites = [];
   List<InjectedSkin> _manifest = [];
+  Map<int, String> _activeSkins = const {};
   List<History> _history = [];
   Set<String> _injectedCosmetics = {};
 
@@ -101,6 +102,9 @@ class AppState extends ChangeNotifier {
   StreamSubscription<String>? _resumeSub;
 
   Completer<void>? _opLock;
+
+  /// What the running operation could not put back, for its final message.
+  final _notices = <String>{};
 
   List<HeroEntry> get heroes => _catalog?.heroes ?? const [];
 
@@ -198,13 +202,15 @@ class AppState extends ChangeNotifier {
     _manifest = _decodeList(prefs.getString('injected_manifest'))
         .map((e) => InjectedSkin.fromJson(e))
         .toList();
+    _updateActiveSkins();
     _history = _decodeList(prefs.getString('history'))
         .map((e) => History.fromJson(e))
         .toList();
     _injectedCosmetics = _decodeList(prefs.getString('injected_cosmetics'))
         .map((e) => e['key'] as String? ?? '')
-        .where((k) => k.isNotEmpty)
-        .toSet();
+        .where((k) => k.isNotEmpty && !k.startsWith('newly|'))
+        .toSet()
+      ..addAll(_manifest.map((s) => s.extra).where((k) => k.isNotEmpty));
   }
 
   List<Map<String, dynamic>> _decodeList(String? raw) {
@@ -223,6 +229,50 @@ class AppState extends ChangeNotifier {
     _shizukuState = status.state;
     _shizukuDetail = status.detail;
     notifyListeners();
+    if (isReady) unawaited(_recover());
+  }
+
+  var _recovering = false;
+
+  /// Finishes the cleanup of a change that the app was killed in the middle of.
+  /// Waits for another time rather than closing a running game.
+  Future<void> _recover() async {
+    if (_recovering || _operation.running || _opLock != null) return;
+    _recovering = true;
+    try {
+      final originals = await EngineService.originalsDir();
+      final index = File('${originals.path}/index.json');
+      if (!await index.exists()) return;
+      final saved = jsonDecode(await index.readAsString());
+      if (((saved as Map)['dirty'] as List? ?? const []).isEmpty) return;
+      final game = await EngineService.findGame();
+      if (game == null || await EngineService.gameRunning()) return;
+      if (_operation.running) return;
+      _operation = const OperationState(
+          running: true, message: 'Cleaning up an interrupted install');
+      notifyListeners();
+      await _acquireOpLock();
+      try {
+        final stage = await EngineService.skinStage();
+        try {
+          await _applySkinChange(game, '', stage, null);
+          _finishSingle('Cleaned up an interrupted install');
+        } finally {
+          try {
+            await stage.delete(recursive: true);
+          } catch (_) {}
+        }
+      } catch (e) {
+        _operation = _failure(e);
+      } finally {
+        _releaseOpLock();
+      }
+      notifyListeners();
+    } catch (_) {
+      // Unreadable index: the next install reports it.
+    } finally {
+      _recovering = false;
+    }
   }
 
   Future<void> requestShizukuPermission() async {
@@ -270,7 +320,9 @@ class AppState extends ChangeNotifier {
       final last = prefs.getInt('last_sync_catalog_v2') ?? 0;
       final now = DateTime.now().millisecondsSinceEpoch;
       if ((now - last).abs() < _syncEvery.inMilliseconds) return;
-      if (await reloadCatalog() == null) await prefs.setInt('last_sync_catalog_v2', now);
+      if (await reloadCatalog() == null) {
+        await prefs.setInt('last_sync_catalog_v2', now);
+      }
     } catch (_) {}
   }
 
@@ -341,17 +393,16 @@ class AppState extends ChangeNotifier {
   /// checksum recorded in the catalog.
   Future<DownloadResult> _download(String sc, String path) async {
     final info = packageFor(sc);
-    if (info != null && !info.available) {
-      return const DownloadResult(
-          ok: false, error: 'This package no longer exists at any source');
-    }
     final blob = info?.blobSha ?? '';
     final sha = blob.isEmpty ? null : blob;
-    var result = await EngineService.downloadFile(sc, path, blobSha: sha);
+    final size = (info?.size ?? 0) > 0 ? info!.size : null;
+    var result =
+        await EngineService.downloadFile(sc, path, blobSha: sha, size: size);
     // Without a checksum another link could be a different file.
     for (final url in sha == null ? const <String>[] : info!.alt) {
       if (result.ok) break;
-      result = await EngineService.downloadFile(url, path, blobSha: sha);
+      result =
+          await EngineService.downloadFile(url, path, blobSha: sha, size: size);
     }
     return result;
   }
@@ -359,22 +410,27 @@ class AppState extends ChangeNotifier {
   bool isFavorite(int heroId, String skinName) =>
       _favorites.any((f) => f.heroId == heroId && f.skinName == skinName);
 
-  Future<void> addFavorite(HeroEntry hero, String skinName, String image, String sc) async {
+  Future<void> addFavorite(
+      HeroEntry hero, String skinName, String image, String sc) async {
     if (isFavorite(hero.heroInfo.id, skinName)) return;
-    _favorites.removeWhere((f) => f.heroId == hero.heroInfo.id);
-    _favorites.add(Favorite(
-      heroName: hero.heroInfo.name,
-      heroId: hero.heroInfo.id,
-      skinName: skinName,
-      skinImage: image,
-      skinSc: sc,
-    ));
+    _favorites = [
+      ..._favorites.where((f) => f.heroId != hero.heroInfo.id),
+      Favorite(
+        heroName: hero.heroInfo.name,
+        heroId: hero.heroInfo.id,
+        skinName: skinName,
+        skinImage: image,
+        skinSc: sc,
+      ),
+    ];
     notifyListeners();
     await _saveFavorites();
   }
 
   Future<void> removeFavorite(int heroId, String skinName) async {
-    _favorites.removeWhere((f) => f.heroId == heroId && f.skinName == skinName);
+    _favorites = _favorites
+        .where((f) => f.heroId != heroId || f.skinName != skinName)
+        .toList();
     notifyListeners();
     await _saveFavorites();
   }
@@ -387,8 +443,8 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  String _safeName(Favorite fav) =>
-      '${fav.heroName}-${fav.skinName}'.replaceAll(RegExp(r'[^A-Za-z0-9._\-]'), '_');
+  String _safeName(Favorite fav) => '${fav.heroName}-${fav.skinName}'
+      .replaceAll(RegExp(r'[^A-Za-z0-9._\-]'), '_');
 
   Future<File> _cachedZip(Favorite fav) async {
     final cache = await EngineService.cacheDir();
@@ -414,11 +470,14 @@ class AppState extends ChangeNotifier {
           if (f is File) (file: f, stat: await f.stat()),
       ]..sort((a, b) => b.stat.modified.compareTo(a.stat.modified));
       final now = DateTime.now();
+      // Restoring one active skin may need another's package, maybe offline.
+      final installed = _manifest.map((skin) => skin.cachedZip).toSet();
       var total = 0;
       for (final f in files) {
         final stale = now.difference(f.stat.modified).inDays > maxAgeDays ||
             f.file.path.endsWith('.tmp');
-        if (stale || total + f.stat.size > _maxCacheBytes) {
+        if (!installed.contains(f.file.uri.pathSegments.last) &&
+            (stale || total + f.stat.size > _maxCacheBytes)) {
           await f.file.delete();
         } else {
           total += f.stat.size;
@@ -445,6 +504,7 @@ class AppState extends ChangeNotifier {
     }
     _opLock = Completer<void>();
     _closeAnswer = null;
+    _notices.clear();
   }
 
   void _releaseOpLock() {
@@ -456,17 +516,59 @@ class AppState extends ChangeNotifier {
 
   static const int _injectStepCount = 5;
 
-  String _skinKey(Favorite fav) => '${fav.heroId}:${fav.skinName}';
+  void _updateActiveSkins() {
+    _activeSkins = {
+      for (final skin in _manifest)
+        if (skin.extra.isEmpty) skin.heroId: skin.skinName
+    };
+  }
+
+  Map<int, String> get activeSkins => _activeSkins;
 
   bool isActiveSkin(int heroId, String skinName) =>
-      _manifest.any((m) => m.heroId == heroId && m.skinName == skinName);
+      _activeSkins[heroId] == skinName;
+
+  List<Favorite> batchFavorites(Set<Favorite> selected) {
+    final byHero = <int, Favorite>{};
+    for (final favorite in _favorites) {
+      if (selected.isEmpty || selected.contains(favorite)) {
+        byHero[favorite.heroId] = favorite;
+      }
+    }
+    return byHero.values.toList();
+  }
+
+  /// Changes shared by a tile, without rebuilding inactive rows on every step.
+  ({bool running, OperationState? progress}) skinOperation(
+          int heroId, String name) =>
+      (
+        running: _operation.running,
+        progress: _operation.activeKey == '$heroId:$name' && _operation.running
+            ? _operation
+            : null,
+      );
+
+  Future<File> _preparePackage(Favorite fav) async {
+    final sc = _currentLink(fav);
+    if (sc.isEmpty) throw 'No download URL for ${fav.skinName}';
+    final zip = await _cachedZip(fav);
+    final result = await _download(sc, zip.path);
+    if (!result.ok) {
+      throw 'Download failed for ${fav.skinName}'
+          '${result.error != null ? ': ${result.error}' : ''}';
+    }
+    return zip;
+  }
 
   Future<void> _injectFavorite(
     Favorite fav, {
     required int index,
     required int count,
+    Future<({File? zip, Object? error})>? prepared,
+    VoidCallback? onPackageReady,
+    bool saveHistory = true,
   }) async {
-    final key = _skinKey(fav);
+    final key = '${fav.heroId}:${fav.skinName}';
     void report(int step, String label) {
       _operation = OperationState(
         running: true,
@@ -488,24 +590,15 @@ class AppState extends ChangeNotifier {
     if (game == null) throw 'Mobile Legends is not installed';
     if (!await _mayCloseGame()) throw const _Cancelled();
 
-    final zip = await _cachedZip(fav);
+    final cached = await (await _cachedZip(fav)).exists();
+    report(1, cached ? 'Checking cached skin' : 'Downloading skin');
+    final ready = await prepared;
+    if (ready?.error != null) throw ready!.error!;
+    final zip = ready?.zip ?? await _preparePackage(fav);
+    onPackageReady?.call();
     final stage = await EngineService.skinStage();
 
     try {
-      Future<void> download() async {
-        await _deleteCachedZip(zip);
-        final dl = await _download(sc, zip.path);
-        if (!dl.ok || !await zip.exists() || await zip.length() == 0) {
-          await _deleteCachedZip(zip);
-          throw 'Download failed for ${fav.skinName}'
-              '${dl.error != null ? ': ${dl.error}' : ''}';
-        }
-      }
-
-      final cached = await zip.exists() && await zip.length() > 0;
-      report(1, cached ? 'Using cached skin' : 'Downloading skin');
-      if (!cached) await download();
-
       report(2, 'Validating archive');
       final extracted = Directory('${stage.path}/new');
       Future<({List<String> files, String? patch})> extract() =>
@@ -517,7 +610,8 @@ class AppState extends ChangeNotifier {
         if (!cached) rethrow;
         if (await extracted.exists()) await extracted.delete(recursive: true);
         report(1, 'Downloading skin');
-        await download();
+        await _deleteCachedZip(zip);
+        await _preparePackage(fav);
         staged = await extract();
       }
       final patch = staged.patch == null
@@ -541,8 +635,8 @@ class AppState extends ChangeNotifier {
       report(3, 'Preparing game files');
       await _closeGame();
       report(4, 'Applying skin');
-      await _applySkinChange(game, fav.heroId, stage, installed);
-      _addHistory(fav);
+      await _applySkinChange(game, installed.slot, stage, installed);
+      _addHistory(fav, save: saveHistory);
     } finally {
       try {
         await stage.delete(recursive: true);
@@ -553,32 +647,138 @@ class AppState extends ChangeNotifier {
   Iterable<String> _skinPaths(InjectedSkin skin) =>
       [...skin.files, ...skin.patchFiles.keys];
 
+  Favorite _asFavorite(InjectedSkin skin) => Favorite(
+        heroName: skin.heroName,
+        heroId: skin.heroId,
+        skinName: skin.skinName,
+        skinImage: skin.skinImage,
+        skinSc: skin.skinSc,
+      );
+
+  /// The cached package of an installed skin, downloaded again if evicted.
+  /// Null when it cannot be had.
+  Future<File?> _packageOf(InjectedSkin skin) async {
+    try {
+      final zip = await _installedZip(skin);
+      if (await zip.exists()) return zip;
+      return await _preparePackage(_asFavorite(skin));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<File> _installedZip(InjectedSkin skin) async {
     if (skin.cachedZip.isNotEmpty &&
         !skin.cachedZip.contains(RegExp(r'[/\\]'))) {
       final dir = await EngineService.cacheDir();
       return File('${dir.path}/${skin.cachedZip}');
     }
-    return _cachedZip(Favorite(
-      heroName: skin.heroName,
-      heroId: skin.heroId,
-      skinName: skin.skinName,
-      skinImage: skin.skinImage,
-      skinSc: skin.skinSc,
-    ));
+    return _cachedZip(_asFavorite(skin));
   }
 
-  Future<void> _applySkinChange(
-      GameTarget game, int heroId, Directory stage, InjectedSkin? incoming) async {
-    final previous = _manifest.where((skin) => skin.heroId == heroId);
+  /// 1.0.3 and older wrote Extras over the game files and kept only a mark.
+  /// Lists what each marked item wrote, so those files are known to be ours.
+  Future<List<(InjectedSkin, Map<String, int>)>> _unlistedExtras() async {
+    final found = <(InjectedSkin, Map<String, int>)>[];
+    for (final key in _injectedCosmetics) {
+      if (_manifest.any((skin) => skin.extra == key)) continue;
+      final split = key.indexOf('|');
+      final category = CosmeticCategory.values
+          .where((c) => c.id == key.substring(0, split < 0 ? 0 : split))
+          .firstOrNull;
+      if (category == null) continue;
+      final title = key.substring(split + 1);
+      final sc =
+          cosmetics(category).where((c) => c.title == title).firstOrNull?.sc ??
+              '';
+      try {
+        final zip = await _cosmeticZip(category, title);
+        if (!zip.existsSync() &&
+            (sc.isEmpty || !(await _download(sc, zip.path)).ok)) {
+          continue;
+        }
+        final sizes = {
+          for (final (path, size)
+              in await EngineService.listZipEntries(zip.path))
+            if (size > 0) path: size
+        };
+        if (sizes.isEmpty) continue;
+        found.add((
+          InjectedSkin(
+            heroName: category.label,
+            skinName: title,
+            skinSc: sc,
+            files: sizes.keys.toList(),
+            cachedZip: zip.uri.pathSegments.last,
+            extra: key,
+          ),
+          sizes
+        ));
+      } catch (_) {
+        // No package: its mark stays as it was.
+      }
+    }
+    return found;
+  }
+
+  Future<File> _cosmeticZip(CosmeticCategory category, String title) async {
+    final cache = await EngineService.cacheDir();
+    await cache.create(recursive: true);
+    return File('${cache.path}/${category.id}_${_sanitizeFileName(title)}.zip');
+  }
+
+  /// The only way skins and Extras change game files. [incoming] takes the
+  /// place of [slot]; without it the slot is restored.
+  Future<void> _applySkinChange(GameTarget game, String slot, Directory stage,
+      InjectedSkin? incoming) async {
+    final installed = <InjectedSkin>[];
+    for (final skin in _manifest) {
+      if (_skinPaths(skin).isNotEmpty) {
+        installed.add(skin);
+        continue;
+      }
+      final zip = await _packageOf(skin);
+      final files = zip != null
+          ? (await EngineService.listZipEntries(zip.path))
+              .where((entry) => entry.$2 > 0)
+              .map((entry) => entry.$1)
+              .toList()
+          : <String>[];
+      if (files.isEmpty && skin.slot == slot) {
+        throw StateError(
+            'The older install has no file list or cached package');
+      }
+      installed.add(InjectedSkin(
+        heroName: skin.heroName,
+        heroId: skin.heroId,
+        skinName: skin.skinName,
+        skinImage: skin.skinImage,
+        skinSc: skin.skinSc,
+        files: files,
+        patch: skin.patch,
+        cachedZip: skin.cachedZip,
+        extra: skin.extra,
+      ));
+    }
+    final unlisted = await _unlistedExtras();
+    for (final (extra, sizes) in unlisted) {
+      final shared = installed.expand(_skinPaths).toSet();
+      final both = extra.files.where(shared.contains).toList();
+      final prints = await EngineService.fileFingerprints(
+          both.map((path) => '${game.assetsDir}/$path').toList());
+      final covered = both.indexed
+          .any((e) => !(prints[e.$1]?.startsWith('${sizes[e.$2]}:') ?? false));
+      installed.insert(covered ? 0 : installed.length, extra);
+    }
+    final previous = installed.where((skin) => skin.slot == slot);
+    if (incoming == null && slot.startsWith('x:') && previous.isEmpty) {
+      _notices.add('Its files are unknown. Run Repair in the game to '
+          'reset them.');
+    }
     final next = [
-      ..._manifest.where((skin) => skin.heroId != heroId),
+      ...installed.where((skin) => skin.slot != slot),
       if (incoming != null) incoming,
     ];
-    final paths = {
-      ...previous.expand(_skinPaths),
-      if (incoming != null) ..._skinPaths(incoming),
-    }.toList();
     final originals = await EngineService.originalsDir();
     final index = File('${originals.path}/index.json');
     final saved = await index.exists()
@@ -587,50 +787,101 @@ class AppState extends ChangeNotifier {
     final orig = (saved['orig'] as List? ?? const []).cast<String>().toSet();
     final added = (saved['new'] as List? ?? const []).cast<String>().toSet();
     final written = Map<String, String>.from(saved['written'] as Map? ?? {});
+    // Files an interrupted change may have left half applied. What is in them
+    // now is ours, never a game update, so it must not be backed up.
+    final dirty = (saved['dirty'] as List? ?? const []).cast<String>().toSet();
+    final paths = {
+      ...previous.expand(_skinPaths),
+      if (incoming != null) ..._skinPaths(incoming),
+      ...dirty,
+    }.toList();
     final live = paths.map((p) => '${game.assetsDir}/$p').toList();
     final fingerprints = await EngineService.fileFingerprints(live);
     final current = Map<String, String?>.fromIterables(paths, fingerprints);
-    final previouslyInstalled = _manifest.expand(_skinPaths).toSet();
+    final previouslyInstalled = installed.expand(_skinPaths).toSet();
     final refreshedPaths = <String>{};
+    // A file still the size an unlisted Extra wrote is that Extra's, not an
+    // update of the game.
+    for (final (_, sizes) in unlisted) {
+      for (final path in paths) {
+        final fingerprint = current[path];
+        if (fingerprint != null &&
+            written.containsKey(path) &&
+            fingerprint.startsWith('${sizes[path]}:')) {
+          written[path] = fingerprint;
+        }
+      }
+    }
 
-    Future<void> saveIndex() async {
+    String indexJson() => jsonEncode({
+          'orig': orig.toList(),
+          'new': added.toList(),
+          'written': written,
+          if (dirty.isNotEmpty) 'dirty': dirty.toList(),
+        });
+
+    Future<void> saveIndex([String? json]) async {
       await originals.create(recursive: true);
       final temp = File('${index.path}.tmp');
-      await temp.writeAsString(jsonEncode({
-        'orig': orig.toList(),
-        'new': added.toList(),
-        'written': written,
-      }), flush: true);
+      await temp.writeAsString(json ?? indexJson(), flush: true);
       await temp.rename(index.path);
     }
 
+    final backups = <String>[];
     for (final path in paths) {
-      final refreshed = written.containsKey(path) &&
-          current[path] != null && written[path] != current[path];
+      final refreshed = !dirty.contains(path) &&
+          written.containsKey(path) &&
+          current[path] != null &&
+          written[path] != current[path];
       if (refreshed) refreshedPaths.add(path);
-      final known = orig.contains(path) || added.contains(path) ||
+      final known = orig.contains(path) ||
+          added.contains(path) ||
+          written.containsKey(path) ||
           previouslyInstalled.contains(path);
       if (!refreshed && known) continue;
       if (current[path] == null) {
         orig.remove(path);
         added.add(path);
       } else {
-        final copied = await EngineService.copyFiles(
-            ['${game.assetsDir}/$path'], ['${originals.path}/$path']);
-        if (!copied.single) throw StateError('Could not back up $path');
-        orig.add(path);
-        added.remove(path);
+        backups.add(path);
       }
       written.remove(path);
+    }
+    final copied = await EngineService.copyFiles(
+        backups.map((path) => '${game.assetsDir}/$path').toList(),
+        backups.map((path) => '${originals.path}/$path').toList());
+    for (final (index, path) in backups.indexed) {
+      if (index >= copied.length || !copied[index]) {
+        throw StateError('Could not back up $path');
+      }
+      orig.add(path);
+      added.remove(path);
     }
     await saveIndex();
 
     final writes = <String, String>{};
     final deletes = <String>{};
     final released = <String>{};
+    // Released files that still hold a skin because nothing backed them up.
+    final lost = <String>{};
     final patched = '${stage.path}/patched';
     final fallback = '${stage.path}/fallback';
     final replays = <InjectedSkin, List<String>>{};
+
+    var copies = 0;
+    Future<String?> copyOf(InjectedSkin skin, String path) async {
+      if (identical(skin, incoming)) return '${stage.path}/new/$path';
+      final zip = await _packageOf(skin);
+      if (zip == null) return null;
+      final target = '${stage.path}/whole/${copies++}';
+      try {
+        final staged =
+            await EngineService.stageSkin(zip.path, target, files: [path]);
+        return staged.files.contains(path) ? '$target/$path' : null;
+      } on PlatformException {
+        return null;
+      }
+    }
 
     for (final path in paths) {
       bool owns(InjectedSkin skin) =>
@@ -643,8 +894,27 @@ class AppState extends ChangeNotifier {
           if (skin.patchFiles[path] case final List<dynamic> group) group,
       ];
       if (runs.isNotEmpty) {
-        if (!orig.contains(path)) continue;
         final output = '$patched/$path';
+        // Another owner replaced the whole file: the patches go on top of it.
+        final whole = owners
+            .where((skin) =>
+                skin.files.contains(path) &&
+                !skin.patchFiles.containsKey(path))
+            .lastOrNull;
+        if (whole != null) {
+          final base = await copyOf(whole, path);
+          if (base == null) {
+            _notices.add('Some files of ${whole.skinName} went back to '
+                'default. Reinstall it.');
+          } else if (await EngineService.patchAtlas(base, output, runs)) {
+            writes[path] = output;
+            continue;
+          } else if (identical(whole, winner)) {
+            writes[path] = base;
+            continue;
+          }
+        }
+        if (!orig.contains(path)) continue;
         if (await EngineService.patchAtlas(original, output, runs)) {
           writes[path] = output;
         } else if (previouslyInstalled.contains(path) &&
@@ -656,10 +926,11 @@ class AppState extends ChangeNotifier {
           writes[path] = '${stage.path}/new/$path';
           continue;
         }
-        final oldOwners = _manifest.where(owns);
+        final oldOwners = installed.where(owns);
         if (identical(winner, oldOwners.lastOrNull) &&
             !oldOwners.any((skin) => skin.patchFiles.containsKey(path)) &&
             current[path] != null &&
+            !dirty.contains(path) &&
             !refreshedPaths.contains(path)) {
           continue;
         }
@@ -670,22 +941,45 @@ class AppState extends ChangeNotifier {
         } else if (added.contains(path) && current[path] != null) {
           deletes.add(path);
         }
+        if (current[path] != null &&
+            !orig.contains(path) &&
+            !added.contains(path)) {
+          lost.add(path);
+        }
         released.add(path);
       }
+    }
+
+    if (lost.isNotEmpty) {
+      // A restore that cannot put anything back must not report success.
+      if (incoming == null &&
+          slot.startsWith('h:') &&
+          !previous
+              .expand(_skinPaths)
+              .any((path) => orig.contains(path) || added.contains(path))) {
+        throw StateError('No original backup is available for ${lost.first}');
+      }
+      _notices.add('${lost.length} files had no backup. '
+          'Run Repair in the game to reset them.');
     }
 
     var replayIndex = 0;
     for (final entry in replays.entries) {
       final target = '$fallback/${replayIndex++}';
-      final zip = await _installedZip(entry.key);
+      final zip = await _packageOf(entry.key);
       var available = <String>[];
-      if (await zip.exists()) {
+      if (zip != null) {
         try {
-          available = (await EngineService.stageSkin(
-              zip.path, target, files: entry.value)).files;
+          available = (await EngineService.stageSkin(zip.path, target,
+                  files: entry.value))
+              .files;
         } on PlatformException {
-          // An evicted or damaged cached package cannot supply the old version.
+          // A damaged cached package cannot supply the old version.
         }
+      }
+      if (entry.value.any((path) => !available.contains(path))) {
+        _notices.add('Some files of ${entry.key.skinName} went back to '
+            'default. Reinstall it.');
       }
       for (final path in entry.value) {
         if (available.contains(path)) {
@@ -704,23 +998,38 @@ class AppState extends ChangeNotifier {
     final backedUp = await EngineService.copyFiles(
         existing.map((path) => '${game.assetsDir}/$path').toList(),
         existing.map((path) => '$rollback/$path').toList());
-    if (backedUp.any((ok) => !ok)) throw StateError('Game files changed during preparation');
+    if (backedUp.any((ok) => !ok)) {
+      throw StateError('Game files changed during preparation');
+    }
+
+    final clean = indexJson();
+    if (changed.isNotEmpty) {
+      dirty.addAll(changed);
+      await saveIndex();
+    }
 
     try {
       final done = await EngineService.copyFiles(writes.values.toList(),
           writes.keys.map((path) => '${game.assetsDir}/$path').toList());
-      if (done.any((ok) => !ok)) throw StateError('A staged skin file is missing');
+      if (done.any((ok) => !ok)) {
+        throw StateError('A staged skin file is missing');
+      }
       await EngineService.deleteFiles(
           deletes.map((path) => '${game.assetsDir}/$path').toList());
       final updated = await EngineService.fileFingerprints(
           writes.keys.map((path) => '${game.assetsDir}/$path').toList());
       for (final (i, path) in writes.keys.indexed) {
         final fingerprint = updated[i];
-        if (fingerprint == null) throw StateError('Could not read installed file $path');
+        if (fingerprint == null) {
+          throw StateError('Could not read installed file $path');
+        }
         written[path] = fingerprint;
       }
       for (final path in paths) {
-        if (released.contains(path)) {
+        if (lost.contains(path)) {
+          // Remembered, so it is never taken for an original later.
+          written[path] = current[path]!;
+        } else if (released.contains(path)) {
           written.remove(path);
         } else if (deletes.contains(path) ||
             (added.contains(path) &&
@@ -732,31 +1041,53 @@ class AppState extends ChangeNotifier {
           if (fingerprint != null) written[path] = fingerprint;
         }
       }
-      orig.removeAll(released);
-      added.removeAll(released);
       await saveIndex();
     } catch (_) {
-      await EngineService.copyFiles(
+      final restored = await EngineService.copyFiles(
           existing.map((path) => '$rollback/$path').toList(),
           existing.map((path) => '${game.assetsDir}/$path').toList());
       await EngineService.deleteFiles(changed
           .where((path) => current[path] == null)
-          .map((path) => '${game.assetsDir}/$path').toList());
+          .map((path) => '${game.assetsDir}/$path')
+          .toList());
+      if (restored.every((ok) => ok)) await saveIndex(clean);
       rethrow;
     }
     _manifest = next;
+    _updateActiveSkins();
+    // Marks and manifest are two saves. Dying between them must leave the
+    // item removable, so a mark goes first and comes last.
+    final mark = slot.startsWith('x:') ? slot.substring(2) : null;
+    if (mark != null && incoming == null) {
+      _injectedCosmetics = {..._injectedCosmetics}..remove(mark);
+      await _saveInjectedCosmetics();
+    }
     await _saveManifest();
+    if (mark != null && incoming != null) {
+      _injectedCosmetics = {..._injectedCosmetics, mark};
+      await _saveInjectedCosmetics();
+    }
+    // Only after the manifest: until then the index must still cover them.
+    orig.removeAll(released);
+    added.removeAll(released);
+    dirty.clear();
+    await saveIndex();
     for (final path in released) {
       await _deleteFile(File('${originals.path}/$path'));
     }
     notifyListeners();
   }
 
-  Future<void> removeSkin(int heroId) async {
+  Future<void> restoreSkin(int heroId, String skinName) async {
     if (_operation.running) return;
-    final skin = _manifest.where((item) => item.heroId == heroId).firstOrNull;
+    final skin = _manifest
+        .where((item) => item.slot == 'h:$heroId' && item.skinName == skinName)
+        .lastOrNull;
     if (skin == null) return;
-    _operation = OperationState(running: true, message: 'Removing ${skin.skinName}');
+    _operation = OperationState(
+        running: true,
+        message: 'Restoring ${skin.skinName}',
+        activeKey: '$heroId:$skinName');
     notifyListeners();
     await _acquireOpLock();
     try {
@@ -765,8 +1096,8 @@ class AppState extends ChangeNotifier {
       await _closeGame();
       final stage = await EngineService.skinStage();
       try {
-        await _applySkinChange(game, heroId, stage, null);
-        _finishSingle('Removed ${skin.skinName}');
+        await _applySkinChange(game, skin.slot, stage, null);
+        _finishSingle('Restored ${skin.skinName}');
       } finally {
         try {
           await stage.delete(recursive: true);
@@ -783,7 +1114,7 @@ class AppState extends ChangeNotifier {
   void _finishSingle(String message) {
     _operation = OperationState(
       running: false,
-      message: message,
+      message: [message, ..._notices].join('\n'),
       done: 1,
       total: 1,
       step: _injectStepCount,
@@ -792,7 +1123,8 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  Future<void> injectSkin(HeroEntry hero, String skinName, String image, String sc) async {
+  Future<void> injectSkin(
+      HeroEntry hero, String skinName, String image, String sc) async {
     if (_operation.running) return;
     _operation = OperationState(
       running: true,
@@ -804,13 +1136,16 @@ class AppState extends ChangeNotifier {
     try {
       await _acquireOpLock();
       try {
-        await _injectFavorite(Favorite(
-          heroName: hero.heroInfo.name,
-          heroId: hero.heroInfo.id,
-          skinName: skinName,
-          skinImage: image,
-          skinSc: sc,
-        ), index: 0, count: 1);
+        await _injectFavorite(
+            Favorite(
+              heroName: hero.heroInfo.name,
+              heroId: hero.heroInfo.id,
+              skinName: skinName,
+              skinImage: image,
+              skinSc: sc,
+            ),
+            index: 0,
+            count: 1);
         _finishSingle('Installed: $skinName');
       } finally {
         _releaseOpLock();
@@ -835,13 +1170,16 @@ class AppState extends ChangeNotifier {
     try {
       await _acquireOpLock();
       try {
-        await _injectFavorite(Favorite(
-          heroName: hero.heroInfo.name,
-          heroId: hero.heroInfo.id,
-          skinName: label,
-          skinImage: '',
-          skinSc: sc,
-        ), index: 0, count: 1);
+        await _injectFavorite(
+            Favorite(
+              heroName: hero.heroInfo.name,
+              heroId: hero.heroInfo.id,
+              skinName: label,
+              skinImage: '',
+              skinSc: sc,
+            ),
+            index: 0,
+            count: 1);
         _finishSingle('Installed: $label');
       } finally {
         _releaseOpLock();
@@ -875,43 +1213,51 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> injectAllFavorites() async {
-    if (_operation.running || _favorites.isEmpty) return;
-    final all = List<Favorite>.from(_favorites);
-    final pending =
+  Future<void> injectAllFavorites({Set<Favorite> selected = const {}}) async {
+    if (_operation.running) return;
+    final all = batchFavorites(selected);
+    if (all.isEmpty) return;
+    final fresh =
         all.where((f) => !isActiveSkin(f.heroId, f.skinName)).toList();
+    final reinstall = fresh.isEmpty;
+    final pending = reinstall ? all : fresh;
     final skipped = all.length - pending.length;
-
-    if (pending.isEmpty) {
-      _operation = OperationState(
-        running: false,
-        message: 'All ${all.length} saved skins are already installed',
-        done: all.length,
-        total: all.length,
-        step: _injectStepCount,
-        stepTotal: _injectStepCount,
-        stepLabel: 'Done',
-      );
-      notifyListeners();
-      return;
-    }
 
     _operation = OperationState(
       running: true,
-      message: 'Installing saved skins',
+      message:
+          reinstall ? 'Reinstalling saved skins' : 'Installing saved skins',
       total: pending.length,
       stepTotal: _injectStepCount,
     );
     notifyListeners();
 
+    Future<({File? zip, Object? error})> prepare(Favorite favorite) async {
+      try {
+        return (zip: await _preparePackage(favorite), error: null);
+      } catch (error) {
+        return (zip: null, error: error);
+      }
+    }
+
+    Future<({File? zip, Object? error})>? ahead;
+    final historyBefore = _history;
     await _acquireOpLock();
     try {
       if (!await _mayCloseGame()) throw const _Cancelled();
       final failures = <String>[];
       for (var i = 0; i < pending.length; i++) {
         final fav = pending[i];
+        final prepared = ahead;
+        ahead = null;
         try {
-          await _injectFavorite(fav, index: i, count: pending.length);
+          await _injectFavorite(fav,
+              index: i,
+              count: pending.length,
+              prepared: prepared,
+              saveHistory: false, onPackageReady: () {
+            if (i + 1 < pending.length) ahead = prepare(pending[i + 1]);
+          });
         } on _Cancelled {
           rethrow;
         } catch (e) {
@@ -927,8 +1273,10 @@ class AppState extends ChangeNotifier {
           : '';
       _operation = OperationState(
         running: false,
-        message: 'Installed $ok, skipped $skipped, failed ${failures.length}'
-            '${failures.isNotEmpty ? '\n$shown$extra' : ''}',
+        message:
+            '${reinstall ? 'Reinstalled' : 'Installed'} $ok, skipped $skipped, failed ${failures.length}'
+            '${failures.isNotEmpty ? '\n$shown$extra' : ''}'
+            '${_notices.map((n) => '\n$n').join()}',
         done: ok,
         total: pending.length,
         step: _injectStepCount,
@@ -938,6 +1286,8 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       _operation = _failure(e);
     } finally {
+      await ahead;
+      if (!identical(_history, historyBefore)) unawaited(_saveHistory());
       _releaseOpLock();
     }
     notifyListeners();
@@ -1006,7 +1356,7 @@ class AppState extends ChangeNotifier {
 
   List<Favorite> _restoreTargets() {
     final byHero = <int, Favorite>{};
-    for (final entry in _manifest) {
+    for (final entry in _manifest.where((skin) => skin.extra.isEmpty)) {
       final match = _favorites.where(
         (f) => f.heroId == entry.heroId && f.skinName == entry.skinName,
       );
@@ -1041,7 +1391,7 @@ class AppState extends ChangeNotifier {
 
   List<History> get history => _history;
 
-  void _addHistory(Favorite fav) {
+  void _addHistory(Favorite fav, {bool save = true}) {
     _history = [
       History(
           heroName: fav.heroName,
@@ -1050,7 +1400,7 @@ class AppState extends ChangeNotifier {
       ..._history.where(
           (h) => !(h.heroName == fav.heroName && h.skinName == fav.skinName)),
     ].take(200).toList();
-    _saveHistory();
+    if (save) unawaited(_saveHistory());
   }
 
   Future<void> clearHistory() async {
@@ -1085,8 +1435,7 @@ class AppState extends ChangeNotifier {
     if (_operation.running) return;
     if (item.sc.isEmpty) {
       _operation = OperationState(
-          running: false,
-          message: 'Failed: no download URL for ${item.title}');
+          running: false, message: 'Failed: no download URL for ${item.title}');
       notifyListeners();
       return;
     }
@@ -1105,10 +1454,7 @@ class AppState extends ChangeNotifier {
       await _acquireOpLock();
       try {
         if (!await _mayCloseGame()) throw const _Cancelled();
-        final cache = await EngineService.cacheDir();
-        await cache.create(recursive: true);
-        final zip = File(
-            '${cache.path}/${category.id}_${_sanitizeFileName(item.title)}.zip');
+        final zip = await _cosmeticZip(category, item.title);
         if (!zip.existsSync() || zip.lengthSync() == 0) {
           final dl = await _download(item.sc, zip.path);
           if (!dl.ok) {
@@ -1134,20 +1480,43 @@ class AppState extends ChangeNotifier {
             throw 'Invalid zip file for ${item.title}';
           }
         }
-        await _closeGame();
-        final uz = await EngineService.unzip(zip.path, game.assetsDir);
-        if (!uz.ok) {
-          await _deleteFile(zip);
-          throw 'Extraction failed for ${item.title}'
-              '${uz.error != null ? ': ${uz.error}' : ''}';
+        final key = _cosmeticKey(category, item.title);
+        final stage = await EngineService.skinStage();
+        try {
+          ({List<String> files, String? patch}) staged;
+          try {
+            staged =
+                await EngineService.stageSkin(zip.path, '${stage.path}/new');
+          } on PlatformException catch (e) {
+            await _deleteFile(zip);
+            throw 'Extraction failed for ${item.title}: ${e.message}';
+          }
+          final patch = staged.patch == null
+              ? <String, dynamic>{}
+              : jsonDecode(staged.patch!) as Map<String, dynamic>;
+          if (staged.files.isEmpty && patch.isEmpty) {
+            throw 'Package has no usable files';
+          }
+          await _closeGame();
+          await _applySkinChange(
+              game,
+              'x:$key',
+              stage,
+              InjectedSkin(
+                heroName: category.label,
+                skinName: item.title,
+                skinSc: item.sc,
+                files: staged.files,
+                patch: patch,
+                cachedZip: zip.uri.pathSegments.last,
+                extra: key,
+              ));
+        } finally {
+          try {
+            await stage.delete(recursive: true);
+          } catch (_) {}
         }
-        _injectedCosmetics = {..._injectedCosmetics, _cosmeticKey(category, item.title)};
-        await _saveInjectedCosmetics();
-        _operation = OperationState(
-            running: false,
-            message: 'Installed: ${item.title}',
-            done: 1,
-            total: 1);
+        _finishSingle('Installed: ${item.title}');
       } finally {
         _releaseOpLock();
       }
@@ -1160,11 +1529,29 @@ class AppState extends ChangeNotifier {
   Future<void> restoreCosmetic(
       CosmeticCategory category, CosmeticItem item) async {
     final key = _cosmeticKey(category, item.title);
-    if (!_injectedCosmetics.contains(key)) return;
-    _injectedCosmetics = {..._injectedCosmetics}..remove(key);
-    await _saveInjectedCosmetics();
-    _operation = OperationState(
-        running: false, message: 'Removed injected mark: ${item.title}');
+    if (_operation.running || !_injectedCosmetics.contains(key)) return;
+    _operation =
+        OperationState(running: true, message: 'Removing ${item.title}');
+    notifyListeners();
+    await _acquireOpLock();
+    try {
+      final game = await EngineService.findGame();
+      if (game == null) throw 'Mobile Legends is not installed';
+      await _closeGame();
+      final stage = await EngineService.skinStage();
+      try {
+        await _applySkinChange(game, 'x:$key', stage, null);
+      } finally {
+        try {
+          await stage.delete(recursive: true);
+        } catch (_) {}
+      }
+      _finishSingle('Removed: ${item.title}');
+    } catch (e) {
+      _operation = _failure(e);
+    } finally {
+      _releaseOpLock();
+    }
     notifyListeners();
   }
 
@@ -1172,8 +1559,7 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       'injected_cosmetics',
-      jsonEncode(
-          _injectedCosmetics.map((k) => {'key': k}).toList()),
+      jsonEncode(_injectedCosmetics.map((k) => {'key': k}).toList()),
     );
   }
 

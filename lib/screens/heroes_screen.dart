@@ -28,6 +28,10 @@ class _HeroesScreenState extends State<HeroesScreen>
   final _filterKey = GlobalKey();
   String _query = '';
   String? _role;
+  List<HeroEntry>? _indexedHeroes;
+  List<String> _roleOptions = [];
+  final _searchKeys = <HeroEntry, List<String>>{};
+  final _heroRoles = <HeroEntry, List<String>>{};
 
   @override
   void dispose() {
@@ -39,13 +43,21 @@ class _HeroesScreenState extends State<HeroesScreen>
   static List<String> _roleTokens(String role) =>
       role.split(RegExp(r'[\s/]+')).where((t) => t.isNotEmpty).toList();
 
-  /// Only the individual base classes; a hero with a mixed role matches each.
-  List<String> _roles(List<HeroEntry> heroes) {
-    final set = <String>{};
-    for (final h in heroes) {
-      set.addAll(_roleTokens(h.heroInfo.role));
+  void _index(List<HeroEntry> heroes) {
+    if (identical(heroes, _indexedHeroes)) return;
+    _indexedHeroes = heroes;
+    _searchKeys.clear();
+    _heroRoles.clear();
+    for (final hero in heroes) {
+      _heroRoles[hero] = _roleTokens(hero.heroInfo.role);
+      _searchKeys[hero] = [
+        hero.heroInfo.name.toLowerCase(),
+        for (final skin in hero.skins) skin.name.toLowerCase(),
+        for (final skin in hero.customSkins) skin.name.toLowerCase(),
+      ];
     }
-    return set.toList()..sort();
+    _roleOptions = _heroRoles.values.expand((roles) => roles).toSet().toList()
+      ..sort();
   }
 
   /// Search or role changed: fade the new results in, from the top.
@@ -69,23 +81,19 @@ class _HeroesScreenState extends State<HeroesScreen>
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final heroes = state.heroes;
-    final roles = _roles(heroes);
+    final status = context.select((AppState state) =>
+        (state.heroes, state.loading, state.loadError, state.activeSkins));
+    final (heroes, loading, loadError, activeSkins) = status;
+    _index(heroes);
+    final roles = _roleOptions;
+    final role = roles.contains(_role) ? _role : null;
     final q = _query.trim().toLowerCase();
-    final filtered = heroes.where((h) {
-      if (_role != null && !_roleTokens(h.heroInfo.role).contains(_role)) {
-        return false;
-      }
-      if (q.isEmpty) return true;
-      return h.heroInfo.name.toLowerCase().contains(q) ||
-          h.skins.any((s) => s.name.toLowerCase().contains(q));
-    }).toList();
-    final activeIds = <int>{
-      for (final h in heroes)
-        if (h.skins.any((s) => state.isActiveSkin(h.heroInfo.id, s.name)))
-          h.heroInfo.id,
-    };
+    final filtered = heroes
+        .where((hero) =>
+            (role == null || _heroRoles[hero]!.contains(role)) &&
+            (q.isEmpty || _searchKeys[hero]!.any((name) => name.contains(q))))
+        .toList();
+    final activeIds = activeSkins.keys.toSet();
     final cs = context.colors;
 
     var count = '';
@@ -97,7 +105,7 @@ class _HeroesScreenState extends State<HeroesScreen>
     }
 
     Widget content;
-    if (state.loading && heroes.isEmpty) {
+    if (loading && heroes.isEmpty) {
       content = const SliverFillRemaining(
         hasScrollBody: false,
         child: Center(child: CircularProgressIndicator()),
@@ -108,7 +116,7 @@ class _HeroesScreenState extends State<HeroesScreen>
         child: EmptyState(
           icon: Icons.cloud_off_rounded,
           title: 'Could not load heroes',
-          message: state.loadError ?? 'The catalog is empty.',
+          message: loadError ?? 'The catalog is empty.',
           actionLabel: 'Try again',
           onAction: _refresh,
         ),
@@ -208,8 +216,7 @@ class _HeroesScreenState extends State<HeroesScreen>
                     ? null
                     : UnderlineTabs(
                         labels: ['All', ...roles],
-                        selected:
-                            _role == null ? 0 : roles.indexOf(_role!) + 1,
+                        selected: role == null ? 0 : roles.indexOf(role) + 1,
                         onSelected: (i) => _filtered(
                             () => _role = i == 0 ? null : roles[i - 1]),
                       ),
@@ -295,8 +302,8 @@ class _HeroCard extends StatelessWidget {
       heroTag: heroTag,
       semanticsLabel: '${info.name}, $skins skins'
           '${active ? ', has an active skin' : ''}',
-      onTap: () => Navigator.of(context)
-          .push(detailRoute(context, HeroDetailScreen(hero: hero, heroTag: heroTag))),
+      onTap: () => Navigator.of(context).push(
+          detailRoute(context, HeroDetailScreen(hero: hero, heroTag: heroTag))),
     );
   }
 }

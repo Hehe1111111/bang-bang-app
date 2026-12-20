@@ -75,6 +75,7 @@ class AppImage extends StatefulWidget {
   final String label;
   final double? decodeHeight;
   final double? previewHeight;
+  final bool preferThumbnail;
 
   const AppImage({
     super.key,
@@ -85,6 +86,7 @@ class AppImage extends StatefulWidget {
     this.label = '',
     this.decodeHeight,
     this.previewHeight,
+    this.preferThumbnail = false,
   });
 
   @override
@@ -96,7 +98,10 @@ class _AppImageState extends State<AppImage> {
 
   List<String> get _candidates {
     final full = fullImage(widget.url);
-    return [full, if (full != widget.url) widget.url];
+    // Small rows already have a site-sized thumbnail when one is supplied.
+    return widget.preferThumbnail
+        ? [widget.url, if (full != widget.url) full]
+        : [full, if (full != widget.url) widget.url];
   }
 
   @override
@@ -124,8 +129,10 @@ class _AppImageState extends State<AppImage> {
         final fixed = widget.decodeHeight;
         if (fixed != null) {
           h = _px(fixed, dpr);
-        } else if (c.hasBoundedWidth && c.hasBoundedHeight &&
-            c.maxWidth > 0 && c.maxHeight > 0) {
+        } else if (c.hasBoundedWidth &&
+            c.hasBoundedHeight &&
+            c.maxWidth > 0 &&
+            c.maxHeight > 0) {
           final boxAspect = c.maxWidth / c.maxHeight;
           final byHeight =
               widget.fit == BoxFit.cover && boxAspect < widget.sourceAspect;

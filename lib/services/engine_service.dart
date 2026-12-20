@@ -55,13 +55,14 @@ class EngineService {
   }
 
   static Future<DownloadResult> downloadFile(String url, String path,
-      {String? blobSha}) async {
+      {String? blobSha, int? size}) async {
     try {
       final result = await _channel
           .invokeMethod<bool>('downloadFile', {
             'url': url,
             'path': path,
             'blobSha': blobSha,
+            'size': size,
           })
           .timeout(const Duration(minutes: 5));
       if (result == true) {

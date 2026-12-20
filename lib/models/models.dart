@@ -291,6 +291,12 @@ class InjectedSkin {
   final Map<String, dynamic> patch;
   final String cachedZip;
 
+  /// The cosmetic's key for an Extras item, empty for a hero skin.
+  final String extra;
+
+  /// What a new install takes the place of.
+  String get slot => extra.isEmpty ? 'h:$heroId' : 'x:$extra';
+
   Map<String, dynamic> get patchFiles =>
       patch['files'] as Map<String, dynamic>? ?? const {};
 
@@ -303,6 +309,7 @@ class InjectedSkin {
     this.files = const [],
     this.patch = const {},
     this.cachedZip = '',
+    this.extra = '',
   });
 
   factory InjectedSkin.fromJson(Map<String, dynamic> json) => InjectedSkin(
@@ -313,6 +320,7 @@ class InjectedSkin {
         skinSc: json['skinSc'] as String? ?? '',
         patch: json['patch'] as Map<String, dynamic>? ?? const {},
         cachedZip: json['cachedZip'] as String? ?? '',
+        extra: json['extra'] as String? ?? '',
         // Older manifests stored {path, sha256} maps; accept both shapes.
         files: (json['files'] as List? ?? const [])
             .map((e) => e is String
@@ -331,6 +339,7 @@ class InjectedSkin {
         'files': files,
         if (patch.isNotEmpty) 'patch': patch,
         if (cachedZip.isNotEmpty) 'cachedZip': cachedZip,
+        if (extra.isNotEmpty) 'extra': extra,
       };
 }
 

@@ -15,7 +15,10 @@ class CosmeticsScreen extends StatefulWidget {
 }
 
 class _CosmeticsScreenState extends State<CosmeticsScreen> {
-  CosmeticCategory _category = CosmeticCategory.values.first;
+  static final _categories = CosmeticCategory.values
+      .where((category) => category != CosmeticCategory.newlyAdded)
+      .toList(growable: false);
+  CosmeticCategory _category = _categories.first;
 
   Future<void> _refresh() async {
     final err = await context.read<AppState>().reloadCatalog();
@@ -25,11 +28,11 @@ class _CosmeticsScreenState extends State<CosmeticsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final items = state.cosmetics(_category);
+    final (items, loading, error) = context.select((AppState s) =>
+        (s.cosmetics(_category), s.loading && s.catalog == null, s.loadError));
 
     Widget content;
-    if (state.loading && state.catalog == null) {
+    if (loading) {
       content = const SliverFillRemaining(
         hasScrollBody: false,
         child: Center(child: CircularProgressIndicator()),
@@ -39,12 +42,10 @@ class _CosmeticsScreenState extends State<CosmeticsScreen> {
         hasScrollBody: false,
         child: EmptyState(
           icon: Icons.auto_awesome_outlined,
-          title: state.loadError != null
-              ? 'Could not load extras'
-              : 'Nothing here yet',
-          message: state.loadError ?? '',
-          actionLabel: state.loadError != null ? 'Try again' : null,
-          onAction: state.loadError != null ? _refresh : null,
+          title: error != null ? 'Could not load extras' : 'Nothing here yet',
+          message: error ?? '',
+          actionLabel: error != null ? 'Try again' : null,
+          onAction: error != null ? _refresh : null,
         ),
       );
     } else {
@@ -85,10 +86,9 @@ class _CosmeticsScreenState extends State<CosmeticsScreen> {
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: UnderlineTabs(
-                  labels: [for (final c in CosmeticCategory.values) c.label],
-                  selected: CosmeticCategory.values.indexOf(_category),
-                  onSelected: (i) =>
-                      setState(() => _category = CosmeticCategory.values[i]),
+                  labels: [for (final c in _categories) c.label],
+                  selected: _categories.indexOf(_category),
+                  onSelected: (i) => setState(() => _category = _categories[i]),
                 ),
               ),
             ),
@@ -111,8 +111,9 @@ class _CosmeticTile extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Remove active mark?'),
-        content: Text('This clears the Active mark for ${item.title} in Bang Bang.'),
+        title: const Text('Remove this item?'),
+        content: Text(
+            'This puts back the files ${item.title} replaced in Bang Bang.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -130,11 +131,12 @@ class _CosmeticTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final injected = state.isCosmeticInjected(category, item.title);
-    final pkg = item.sc.isEmpty ? null : state.packageFor(item.sc);
+    final state = context.read<AppState>();
+    final injected = context
+        .select((AppState s) => s.isCosmeticInjected(category, item.title));
+    final pkg = context.select((AppState s) => s.packageFor(item.sc));
     final unavailable = item.sc.isEmpty || (pkg != null && !pkg.available);
-    final running = state.operation.running;
+    final running = context.select((AppState s) => s.operation.running);
 
     final Widget action;
     if (injected) {
@@ -149,7 +151,7 @@ class _CosmeticTile extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: 'Remove active mark',
+            tooltip: 'Remove',
             onPressed: () => _confirmRemove(context, state),
             style: IconButton.styleFrom(foregroundColor: kPaper),
             icon: const Icon(Icons.undo_rounded),

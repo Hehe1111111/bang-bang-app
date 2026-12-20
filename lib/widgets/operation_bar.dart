@@ -53,7 +53,8 @@ class _OperationBarState extends State<OperationBar> {
 
   @override
   Widget build(BuildContext context) {
-    final op = context.watch<AppState>().operation;
+    final (op, canOpenGame) = context.select((AppState s) =>
+        (s.operation, s.canOpenGame));
     final failed = op.message.startsWith('Failed');
     final cancelled = op.message.startsWith('Cancelled');
     if (_wasRunning && !op.running) {
@@ -68,7 +69,7 @@ class _OperationBarState extends State<OperationBar> {
     final text = context.text;
     final finished = !op.running;
     final showOpen =
-        finished && !failed && !cancelled && state.canOpenGame;
+        finished && !failed && !cancelled && canOpenGame;
 
     final details = <String>[
       if (op.total > 1)
@@ -128,7 +129,12 @@ class _OperationBarState extends State<OperationBar> {
                     children: [
                       Text(
                         op.message.isEmpty ? 'Working' : op.message,
-                        maxLines: _expanded ? null : 1,
+                        // A second line says what could not be put back.
+                        maxLines: _expanded
+                            ? null
+                            : op.message.contains('\n')
+                                ? 3
+                                : 1,
                         overflow: _expanded
                             ? TextOverflow.visible
                             : TextOverflow.ellipsis,

@@ -18,7 +18,36 @@ void main() {
     expect(catalog.heroes.length, greaterThan(120));
     expect(catalog.packages.length, greaterThan(1900));
     for (final c in CosmeticCategory.values) {
-      expect(catalog.cosmetics[c], isNotEmpty, reason: c.label);
+      if (c == CosmeticCategory.newlyAdded) {
+        expect(catalog.cosmetics[c], isNull);
+      } else {
+        expect(catalog.cosmetics[c], isNotEmpty, reason: c.label);
+      }
+    }
+  });
+
+  test('sorts catalog heroes case-insensitively with optional fields absent',
+      () {
+    final model = Catalog.fromJson({
+      'schema': 1,
+      'generated': '2026-01-01T00:00:00Z',
+      'heroes': [
+        for (final name in ['Yin', 'Aamon', 'Hirara', 'dori'])
+          {
+            'heroInfo': {'name': name}
+          },
+      ],
+      'lists': <String, dynamic>{},
+      'packages': <String, dynamic>{},
+    }, CatalogSource.library);
+    expect(model.heroes.map((h) => h.heroInfo.name),
+        ['Aamon', 'dori', 'Hirara', 'Yin']);
+    for (final hero in model.heroes) {
+      expect(hero.skins, isEmpty);
+      expect(hero.heroInfo.role, isEmpty);
+      expect(hero.heroInfo.lane, isEmpty);
+      expect(hero.heroInfo.baseStats.hp, isEmpty);
+      expect(hero.heroInfo.quote, isEmpty);
     }
   });
 

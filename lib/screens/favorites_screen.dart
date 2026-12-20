@@ -8,13 +8,26 @@ import '../widgets/app_image.dart';
 import '../widgets/common.dart';
 import '../widgets/poster.dart';
 
-class FavoritesScreen extends StatelessWidget {
+class FavoritesScreen extends StatefulWidget {
   const FavoritesScreen({super.key});
 
   @override
+  State<FavoritesScreen> createState() => _FavoritesScreenState();
+}
+
+class _FavoritesScreenState extends State<FavoritesScreen> {
+  Set<Favorite>? _selection;
+
+  @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final favs = state.favorites;
+    final state = context.read<AppState>();
+    final favs = context.select((AppState state) => state.favorites);
+    context.select((AppState state) => state.activeSkins);
+    final running = context.select((AppState state) => state.operation.running);
+    final selected = _selection?.intersection(favs.toSet()) ?? <Favorite>{};
+    final targets = state.batchFavorites(selected);
+    final reinstall = targets.isNotEmpty &&
+        targets.every((f) => state.isActiveSkin(f.heroId, f.skinName));
     final cs = context.colors;
 
     return SafeArea(
@@ -56,15 +69,28 @@ class FavoritesScreen extends StatelessWidget {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton.icon(
-                    onPressed: state.operation.running
-                        ? null
-                        : () => state.injectAllFavorites(),
-                    icon: const Icon(Icons.download_rounded),
-                    label: const Text('Install all'),
-                  ),
+                child: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: running
+                          ? null
+                          : () => state.injectAllFavorites(selected: selected),
+                      icon: const Icon(Icons.download_rounded),
+                      label: Text(reinstall ? 'Reinstall all' : 'Install all'),
+                    ),
+                    TextButton(
+                      onPressed: running
+                          ? null
+                          : () => setState(() {
+                                _selection = _selection == null ? {} : null;
+                              }),
+                      child: Text(_selection == null ? 'Select' : 'Done'),
+                    ),
+                    if (selected.isNotEmpty)
+                      Text('${selected.length} selected'),
+                  ],
                 ),
               ),
             ),
@@ -72,7 +98,18 @@ class FavoritesScreen extends StatelessWidget {
               SliverList.separated(
                 itemCount: favs.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 4),
-                itemBuilder: (context, i) => _FavoriteRow(fav: favs[i]),
+                itemBuilder: (context, i) {
+                  final fav = favs[i];
+                  return _FavoriteRow(
+                    fav: fav,
+                    selected:
+                        _selection == null ? null : selected.contains(fav),
+                    onSelect: () => setState(() {
+                      _selection = {...selected};
+                      if (!_selection!.remove(fav)) _selection!.add(fav);
+                    }),
+                  );
+                },
               ),
             ),
             const SliverToBoxAdapter(child: SizedBox(height: 8)),
@@ -86,21 +123,26 @@ class FavoritesScreen extends StatelessWidget {
 class _FavoriteRow extends StatelessWidget {
   final Favorite fav;
 
-  const _FavoriteRow({required this.fav});
+  final bool? selected;
+  final VoidCallback onSelect;
+
+  const _FavoriteRow(
+      {required this.fav, this.selected, required this.onSelect});
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
+    final state = context.read<AppState>();
     final text = context.text;
-    final op = state.operation;
-    final active = state.isActiveSkin(fav.heroId, fav.skinName);
-    final busy = op.running && op.activeKey == '${fav.heroId}:${fav.skinName}';
-    final pkg = fav.skinSc.isEmpty ? null : state.packageFor(fav.skinSc);
-    final unavailable =
-        fav.skinSc.isEmpty || (pkg != null && !pkg.available);
+    final operation = context
+        .select((AppState s) => s.skinOperation(fav.heroId, fav.skinName));
+    final active = context
+        .select((AppState s) => s.isActiveSkin(fav.heroId, fav.skinName));
+    final op = operation.progress;
+    final pkg = context.select((AppState s) => s.packageFor(fav.skinSc));
+    final unavailable = fav.skinSc.isEmpty || (pkg != null && !pkg.available);
 
     final Widget action;
-    if (busy) {
+    if (op != null) {
       action = SizedBox(
         width: 88,
         child: LinearProgressIndicator(
@@ -110,18 +152,33 @@ class _FavoriteRow extends StatelessWidget {
         ),
       );
     } else if (active) {
-      action = const PanelButton(
-        label: 'Active',
-        icon: Icons.check_rounded,
-        quiet: true,
-        onPressed: null,
+      action = Wrap(
+        spacing: 4,
+        children: [
+          PanelButton(
+            label: 'Reinstall',
+            icon: Icons.check_rounded,
+            quiet: true,
+            onPressed: operation.running
+                ? null
+                : () => state.injectSkinFromFavorite(fav),
+          ),
+          PanelButton(
+            label: 'Restore',
+            quiet: true,
+            onPressed: operation.running
+                ? null
+                : () => state.restoreSkin(fav.heroId, fav.skinName),
+          ),
+        ],
       );
     } else if (unavailable) {
       action = const PanelButton(label: 'Unavailable', onPressed: null);
     } else {
       action = PanelButton(
         label: 'Install',
-        onPressed: op.running ? null : () => state.injectSkinFromFavorite(fav),
+        onPressed:
+            operation.running ? null : () => state.injectSkinFromFavorite(fav),
       );
     }
 
@@ -134,6 +191,7 @@ class _FavoriteRow extends StatelessWidget {
             height: 96,
             child: AppImage(
               url: fav.skinImage,
+              preferThumbnail: true,
               alignment: kArtAlign,
               sourceAspect: 16 / 9,
             ),
@@ -157,7 +215,8 @@ class _FavoriteRow extends StatelessWidget {
                     fav.heroName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: text.bodySmall?.copyWith(color: context.onPanelMuted),
+                    style:
+                        text.bodySmall?.copyWith(color: context.onPanelMuted),
                   ),
                   const SizedBox(height: 8),
                   action,
@@ -165,12 +224,19 @@ class _FavoriteRow extends StatelessWidget {
               ),
             ),
           ),
-          IconButton(
-            tooltip: 'Remove from Saved',
-            style: IconButton.styleFrom(foregroundColor: kPaper),
-            icon: const Icon(Icons.delete_outline_rounded),
-            onPressed: () => state.removeFavorite(fav.heroId, fav.skinName),
-          ),
+          if (selected != null)
+            Checkbox(
+              value: selected,
+              onChanged: operation.running ? null : (_) => onSelect(),
+              semanticLabel: 'Select ${fav.skinName}',
+            )
+          else
+            IconButton(
+              tooltip: 'Remove from Saved',
+              style: IconButton.styleFrom(foregroundColor: kPaper),
+              icon: const Icon(Icons.delete_outline_rounded),
+              onPressed: () => state.removeFavorite(fav.heroId, fav.skinName),
+            ),
         ],
       ),
     );

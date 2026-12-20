@@ -84,7 +84,8 @@ class MainActivity : FlutterActivity() {
                     runCatching {
                         GameEngine.downloadFile(
                             url, File(path),
-                            blobSha = call.argument<String>("blobSha")
+                            blobSha = call.argument<String>("blobSha"),
+                            size = call.argument<Number>("size")?.toLong()
                         )
                     }
                         .onSuccess { result.success(it) }

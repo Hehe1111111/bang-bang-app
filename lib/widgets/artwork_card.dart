@@ -28,7 +28,7 @@ class ArtworkCard extends StatelessWidget {
   final String progressLabel;
   final bool enabled;
   final VoidCallback? onAction;
-  final VoidCallback? onRemove;
+  final VoidCallback? onRestore;
   final bool? favorite;
   final VoidCallback? onFavorite;
 
@@ -50,7 +50,7 @@ class ArtworkCard extends StatelessWidget {
     this.progressLabel = '',
     this.enabled = true,
     this.onAction,
-    this.onRemove,
+    this.onRestore,
     this.favorite,
     this.onFavorite,
   });
@@ -95,7 +95,8 @@ class ArtworkCard extends StatelessWidget {
                             minSize: 13,
                             width: 70,
                             height: 1.0,
-                            color: quiet ? context.onPanelMuted : context.onPanel,
+                            color:
+                                quiet ? context.onPanelMuted : context.onPanel,
                           ),
                           if (subtitle.isNotEmpty)
                             Text(
@@ -153,6 +154,14 @@ class ArtworkCard extends StatelessWidget {
                       _HeartButton(saved: fav, onPressed: onFavorite),
                   ],
                 ),
+                if (active && onRestore != null && !busy)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: enabled ? onRestore : null,
+                      child: const Text('Restore'),
+                    ),
+                  ),
                 if (busy)
                   Padding(
                     padding: const EdgeInsets.only(top: 8, right: 8),
@@ -184,18 +193,12 @@ class ArtworkCard extends StatelessWidget {
   }
 
   Widget _action() {
-    if (active && onRemove != null) {
-      return PanelButton(
-        label: 'Remove',
-        onPressed: enabled ? onRemove : null,
-      );
-    }
     if (active) {
-      return const PanelButton(
-        label: 'Active',
+      return PanelButton(
+        label: onAction == null ? 'Active' : 'Reinstall',
         icon: Icons.check_rounded,
         quiet: true,
-        onPressed: null,
+        onPressed: enabled ? onAction : null,
       );
     }
     if (unavailable) {
@@ -223,11 +226,13 @@ class _HeartButtonState extends State<_HeartButton>
     with SingleTickerProviderStateMixin {
   static final _pop = TweenSequence<double>([
     TweenSequenceItem(
-      tween: Tween(begin: 1.0, end: 1.35).chain(CurveTween(curve: Curves.easeOut)),
+      tween:
+          Tween(begin: 1.0, end: 1.35).chain(CurveTween(curve: Curves.easeOut)),
       weight: 40,
     ),
     TweenSequenceItem(
-      tween: Tween(begin: 1.35, end: 1.0).chain(CurveTween(curve: Curves.easeIn)),
+      tween:
+          Tween(begin: 1.35, end: 1.0).chain(CurveTween(curve: Curves.easeIn)),
       weight: 60,
     ),
   ]);
@@ -240,7 +245,9 @@ class _HeartButtonState extends State<_HeartButton>
   @override
   void didUpdateWidget(_HeartButton old) {
     super.didUpdateWidget(old);
-    if (!old.saved && widget.saved && !MediaQuery.disableAnimationsOf(context)) {
+    if (!old.saved &&
+        widget.saved &&
+        !MediaQuery.disableAnimationsOf(context)) {
       _c.forward(from: 0);
     }
   }

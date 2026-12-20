@@ -95,12 +95,19 @@ class Catalog {
       source: source,
       heroes: (json['heroes'] as List)
           .map((e) => HeroEntry.fromJson(e as Map<String, dynamic>))
-          .toList(),
+          .toList()
+        ..sort((a, b) {
+          final order = a.heroInfo.name
+              .toLowerCase()
+              .compareTo(b.heroInfo.name.toLowerCase());
+          return order != 0 ? order : a.heroInfo.id.compareTo(b.heroInfo.id);
+        }),
       cosmetics: {
         for (final c in CosmeticCategory.values)
-          c: (lists[c.id] as List? ?? const [])
-              .map((e) => CosmeticItem.fromJson(e as Map<String, dynamic>))
-              .toList(),
+          if (c != CosmeticCategory.newlyAdded)
+            c: (lists[c.id] as List? ?? const [])
+                .map((e) => CosmeticItem.fromJson(e as Map<String, dynamic>))
+                .toList(),
       },
       packages: (json['packages'] as Map<String, dynamic>).map((k, v) =>
           MapEntry(k, PackageInfo.fromJson(v as Map<String, dynamic>))),

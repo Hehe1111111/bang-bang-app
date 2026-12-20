@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -53,10 +54,16 @@ class CatalogApi {
         source,
       );
 
+  static Catalog _decodeBundled(List<int> bytes) =>
+      decode(bytes, CatalogSource.bundled);
+
+  static Catalog _decodeLibrary(List<int> bytes) =>
+      decode(bytes, CatalogSource.library);
+
   static Future<Catalog?> _readCache(File file) async {
     try {
       if (await file.exists()) {
-        return decode(await file.readAsBytes(), CatalogSource.library);
+        return await compute(_decodeLibrary, await file.readAsBytes());
       }
     } catch (_) {
       // A damaged cache must never block the app.
@@ -65,20 +72,22 @@ class CatalogApi {
   }
 
   static Future<Catalog> load() async {
+    try {
+      final modern = await _readCache(await _cacheFile());
+      if (modern != null) return modern;
+    } catch (_) {
+      // The support directory may be unavailable.
+    }
     final data = await rootBundle.load(_asset);
-    final bundled = decode(
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        CatalogSource.bundled);
-    for (final fallback in [false, true]) {
-      try {
-        final synced = await _readCache(await _cacheFile(fallback: fallback));
-        if (synced != null &&
-            (!fallback || !synced.generated.isBefore(bundled.generated))) {
-          return synced;
-        }
-      } catch (_) {
-        // A damaged cache must never block the app.
+    final bundled = await compute(_decodeBundled,
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    try {
+      final fallback = await _readCache(await _cacheFile(fallback: true));
+      if (fallback != null && !fallback.generated.isBefore(bundled.generated)) {
+        return fallback;
       }
+    } catch (_) {
+      // The bundled fallback works offline.
     }
     return bundled;
   }
@@ -108,7 +117,7 @@ class CatalogApi {
             }
             throw 'Could not get new skins (HTTP ${response.statusCode})';
           }
-          final catalog = decode(response.bodyBytes, CatalogSource.library);
+          final catalog = await compute(_decodeLibrary, response.bodyBytes);
           final file = await _cacheFile(fallback: fallback);
           // A v2 catalog supersedes the bundled or cached fallback regardless
           // of generation time. Compare synced catalogs within the same version.

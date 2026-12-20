@@ -20,7 +20,8 @@ class HeroDetailScreen extends StatefulWidget {
   /// Shared element tag of the tile this page opened from.
   final Object heroTag;
 
-  const HeroDetailScreen({super.key, required this.hero, required this.heroTag});
+  const HeroDetailScreen(
+      {super.key, required this.hero, required this.heroTag});
 
   @override
   State<HeroDetailScreen> createState() => _HeroDetailScreenState();
@@ -350,11 +351,15 @@ class _SkinTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final op = state.operation;
+    final state = context.read<AppState>();
     final id = hero.heroInfo.id;
     final sc = _skinLink(hero, skin);
-    final pkg = sc.isEmpty ? null : state.packageFor(sc);
+    final active =
+        context.select((AppState s) => s.isActiveSkin(id, skin.name));
+    final operation =
+        context.select((AppState s) => s.skinOperation(id, skin.name));
+    final saved = context.select((AppState s) => s.isFavorite(id, skin.name));
+    final pkg = context.select((AppState s) => s.packageFor(sc));
     final meta = packageMeta(pkg, sc);
 
     return ArtworkCard(
@@ -364,14 +369,14 @@ class _SkinTile extends StatelessWidget {
       meta: meta.text,
       metaWarn: meta.warn,
       warning: meta.note,
-      active: state.isActiveSkin(id, skin.name),
+      active: active,
       unavailable: sc.isEmpty || (pkg != null && !pkg.available),
       quiet: sc.isEmpty,
-      busy: op.running && op.activeKey == '$id:${skin.name}',
-      progress: op.overallFraction,
-      progressLabel: op.stepLabel,
-      enabled: !op.running,
-      favorite: state.isFavorite(id, skin.name),
+      busy: operation.progress != null,
+      progress: operation.progress?.overallFraction,
+      progressLabel: operation.progress?.stepLabel ?? '',
+      enabled: !operation.running,
+      favorite: saved,
       onFavorite: () {
         if (state.isFavorite(id, skin.name)) {
           state.removeFavorite(id, skin.name);
@@ -380,7 +385,7 @@ class _SkinTile extends StatelessWidget {
         }
       },
       onAction: () => state.injectSkin(hero, skin.name, skin.image, sc),
-      onRemove: () => state.removeSkin(id),
+      onRestore: () => state.restoreSkin(id, skin.name),
     );
   }
 }
@@ -423,30 +428,35 @@ class _CustomTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final op = state.operation;
+    final state = context.read<AppState>();
     final id = hero.heroInfo.id;
     final sc = custom.sc;
-    final pkg = sc.isEmpty ? null : state.packageFor(sc);
+    final active =
+        context.select((AppState s) => s.isActiveSkin(id, custom.name));
+    final operation =
+        context.select((AppState s) => s.skinOperation(id, custom.name));
+    final saved = context.select((AppState s) => s.isFavorite(id, custom.name));
+    final pkg = context.select((AppState s) => s.packageFor(sc));
     final meta = packageMeta(pkg, sc);
 
     return ArtworkCard(
       title: custom.name,
-      subtitle:
-          custom.author.isEmpty ? 'Custom skin' : 'Custom skin · ${custom.author}',
+      subtitle: custom.author.isEmpty
+          ? 'Custom skin'
+          : 'Custom skin · ${custom.author}',
       description: custom.note,
       imageUrl: custom.image,
       meta: meta.text,
       metaWarn: meta.warn,
       warning: meta.note,
-      active: state.isActiveSkin(id, custom.name),
+      active: active,
       unavailable: sc.isEmpty || (pkg != null && !pkg.available),
       quiet: sc.isEmpty,
-      busy: op.running && op.activeKey == '$id:${custom.name}',
-      progress: op.overallFraction,
-      progressLabel: op.stepLabel,
-      enabled: !op.running,
-      favorite: state.isFavorite(id, custom.name),
+      busy: operation.progress != null,
+      progress: operation.progress?.overallFraction,
+      progressLabel: operation.progress?.stepLabel ?? '',
+      enabled: !operation.running,
+      favorite: saved,
       onFavorite: () {
         if (state.isFavorite(id, custom.name)) {
           state.removeFavorite(id, custom.name);
@@ -455,7 +465,7 @@ class _CustomTile extends StatelessWidget {
         }
       },
       onAction: () => state.injectSkin(hero, custom.name, custom.image, sc),
-      onRemove: () => state.removeSkin(id),
+      onRestore: () => state.restoreSkin(id, custom.name),
     );
   }
 }
@@ -513,10 +523,13 @@ class _TransformTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final op = state.operation;
+    final state = context.read<AppState>();
     final label = '${from?.name ?? '?'} → ${to?.name ?? '?'}';
-    final pkg = sc.isEmpty ? null : state.packageFor(sc);
+    final active =
+        context.select((AppState s) => s.isActiveSkin(hero.heroInfo.id, label));
+    final operation = context
+        .select((AppState s) => s.skinOperation(hero.heroInfo.id, label));
+    final pkg = context.select((AppState s) => s.packageFor(sc));
     final meta = packageMeta(pkg, sc);
     final f = from;
     final t = to;
@@ -530,13 +543,13 @@ class _TransformTile extends StatelessWidget {
       metaWarn: meta.warn,
       warning: meta.note,
       actionLabel: 'Transform',
-      active: state.isActiveSkin(hero.heroInfo.id, label),
-      onRemove: () => state.removeSkin(hero.heroInfo.id),
+      active: active,
+      onRestore: () => state.restoreSkin(hero.heroInfo.id, label),
       unavailable: !usable || (pkg != null && !pkg.available),
-      busy: op.running && op.activeKey == '${hero.heroInfo.id}:$label',
-      progress: op.overallFraction,
-      progressLabel: op.stepLabel,
-      enabled: !op.running,
+      busy: operation.progress != null,
+      progress: operation.progress?.overallFraction,
+      progressLabel: operation.progress?.stepLabel ?? '',
+      enabled: !operation.running,
       onAction: (f != null && t != null && sc.isNotEmpty)
           ? () => state.injectSkinToSkin(hero, f.name, t.name, sc)
           : null,

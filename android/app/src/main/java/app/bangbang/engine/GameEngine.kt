@@ -9,7 +9,6 @@ import app.bangbang.shizuku.IUnzipService
 import app.bangbang.shizuku.ShizukuManager
 import java.io.DataInputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
@@ -21,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
 
 data class GameTarget(
     val packageName: String,
@@ -210,6 +208,7 @@ object GameEngine {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
+        .callTimeout(285, TimeUnit.SECONDS)
         .build()
 
     fun init(context: Context) {
@@ -236,103 +235,15 @@ object GameEngine {
         return null
     }
 
-    /** SHA-1 over "blob <size>\\0<content>": the id Git gives the file in its source repo. */
-    private fun gitBlobSha(file: File): String {
-        val md = java.security.MessageDigest.getInstance("SHA-1")
-        md.update("blob ${file.length()}\u0000".toByteArray())
-        file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                md.update(buffer, 0, read)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
+    private val packageDownload = PackageDownload(client)
 
-    /** Downloads [url]. When [blobSha] is set the file must match it exactly. */
     suspend fun downloadFile(
         url: String,
         dest: File,
-        blobSha: String? = null
+        blobSha: String? = null,
+        size: Long? = null,
     ): Boolean = withContext(Dispatchers.IO) {
-        if (dest.exists() && dest.length() > 0) {
-            // Validate zip signature if it looks like a zip
-            if (runCatching {
-                    FileInputStream(dest).use { fis ->
-                        val sig = ByteArray(4)
-                        if (fis.read(sig) != 4) return@runCatching false
-                        sig[0] == 0x50.toByte() && sig[1] == 0x4B.toByte()
-                    }
-                }.getOrDefault(false) && (blobSha == null || gitBlobSha(dest) == blobSha)) {
-                return@withContext true
-            } else if (dest.length() > 0) {
-                // Try to re-download if invalid
-            }
-        }
-        runCatching {
-            val request = Request.Builder().url(url).build()
-            client.newCall(request).execute().use { response ->
-                check(response.isSuccessful) { "HTTP ${response.code}" }
-
-                val body = response.body
-                    ?: throw IllegalStateException("Response body is null")
-
-                val contentLength = body.contentLength()
-                if (contentLength > 0 && contentLength > 200L * 1024 * 1024) {
-                    throw IllegalStateException("File too large")
-                }
-                dest.parentFile?.mkdirs()
-                val tmpFile = File(dest.parent, "${dest.name}.tmp")
-
-                try {
-                    FileOutputStream(tmpFile).use { output ->
-                        body.byteStream().use { input ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            var total: Long = 0
-                            var read = input.read(buffer)
-                            while (read > 0) {
-                                total += read
-                                if (total > 200L * 1024 * 1024) {
-                                    throw IllegalStateException("File too large")
-                                }
-                                output.write(buffer, 0, read)
-                                read = input.read(buffer)
-                            }
-                        }
-                    }
-                    if (contentLength > 0 && tmpFile.length() != contentLength) {
-                        tmpFile.delete()
-                        throw IllegalStateException(
-                            "Incomplete download: expected $contentLength bytes, got ${tmpFile.length()}"
-                        )
-                    }
-                    if (tmpFile.length() == 0L) {
-                        tmpFile.delete()
-                        throw IllegalStateException("Downloaded file is empty")
-                    }
-                    // Validate zip signature
-                    val validZip = FileInputStream(tmpFile).use { fis ->
-                        val sig = ByteArray(4)
-                        if (fis.read(sig) != 4) return@use false
-                        sig[0] == 0x50.toByte() && sig[1] == 0x4B.toByte()
-                    }
-                    if (!validZip) {
-                        tmpFile.delete()
-                        throw IllegalStateException("Downloaded file is not a valid zip")
-                    }
-                    if (blobSha != null && gitBlobSha(tmpFile) != blobSha) {
-                        throw IllegalStateException("Package does not match the catalog checksum")
-                    }
-                    if (dest.exists()) dest.delete()
-                    check(tmpFile.renameTo(dest)) { "Could not store the download" }
-                } catch (e: Exception) {
-                    tmpFile.delete()
-                    throw e
-                }
-            }
-        }.getOrThrow()
+        packageDownload.fetch(url, dest, size, blobSha)
         true
     }
 

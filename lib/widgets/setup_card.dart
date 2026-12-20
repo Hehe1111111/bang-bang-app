@@ -177,11 +177,19 @@ class SetupBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
+    final state = context.read<AppState>();
+    context.select((AppState s) => (
+          s.game?.packageName,
+          s.storageGranted,
+          s.shizukuState,
+          s.shizukuDetail
+        ));
     final step = nextSetupStep(state);
     if (step == null) {
       final detail = state.shizukuDetail;
-      if (!detail.contains('If game writes fail')) return const SizedBox.shrink();
+      if (!detail.contains('If game writes fail')) {
+        return const SizedBox.shrink();
+      }
       return Padding(padding: padding, child: Text(detail));
     }
     return Padding(padding: padding, child: SetupCard(step: step));
