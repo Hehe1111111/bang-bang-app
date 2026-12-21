@@ -110,8 +110,7 @@ void main() {
     }
   });
 
-  test('only a missing v2 catalog falls back, with an isolated cache',
-      () async {
+  Future<Directory> mockCache() async {
     final directory = await Directory.systemTemp.createTemp('catalog-v2-test-');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -121,10 +120,83 @@ void main() {
       messenger.setMockMethodCallHandler(channel, null);
       await directory.delete(recursive: true);
     });
+    return directory;
+  }
+
+  List<int> catalogBytes(DateTime generated, {int packages = 0}) =>
+      gzip.encode(utf8.encode(jsonEncode({
+        'schema': 1,
+        'generated': generated.toIso8601String(),
+        'heroes': [],
+        'lists': {},
+        'packages': {
+          for (var i = 0; i < packages; i++)
+            'https://github.com/Hehe1111111/bang-bang/releases/download/skins-${i % 3 + 1}/skin-$i.zip':
+                {'size': 1},
+        },
+      })));
+
+  test('an APK upgrade supersedes an older default catalog cache', () async {
+    final directory = await mockCache();
+    final cache = File('${directory.path}/catalog-v2.json.gz');
+    final older = catalog.generated.subtract(const Duration(days: 1));
+    final newer = catalog.generated.add(const Duration(days: 1));
+    await cache.writeAsBytes(catalogBytes(older));
+
+    expect((await CatalogApi.load()).source, CatalogSource.bundled);
+    expect(
+        (await CatalogApi.load(source: 'someone/skin-list')).generated, older);
+
+    await cache.writeAsBytes(catalogBytes(newer));
+    expect((await CatalogApi.load()).generated, newer);
+  });
+
+  test('a stale default CDN response cannot overwrite the bundled v2', () async {
+    final directory = await mockCache();
+    final cache = File('${directory.path}/catalog-v2.json.gz');
+    final older = catalog.generated.subtract(const Duration(days: 2));
+    final cached = catalogBytes(older);
+    await cache.writeAsBytes(cached);
+
+    final stale = catalogBytes(older.add(const Duration(days: 1)));
+    final synced = await http.runWithClient(
+      () => CatalogApi.sync(catalog.generated, CatalogApi.defaultSource),
+      () => MockClient((request) async => request.url.host == 'cdn.jsdelivr.net'
+          ? http.Response.bytes(stale, 200)
+          : http.Response('', 503)),
+    );
+    expect(synced.source, CatalogSource.bundled);
+    expect(synced.generated, catalog.generated);
+    expect(await cache.readAsBytes(), orderedEquals(cached));
+  });
+
+  test('default v2 supersedes a newer v1 fallback above the bundle floor',
+      () async {
+    final directory = await mockCache();
+    final modern = catalog.generated.add(const Duration(days: 1));
+    final fallback = catalog.generated.add(const Duration(days: 2));
+    await File('${directory.path}/catalog-v1-fallback.json.gz')
+        .writeAsBytes(catalogBytes(fallback));
+    expect((await CatalogApi.load()).generated, fallback);
+
+    final synced = await http.runWithClient(
+      () => CatalogApi.sync(fallback, CatalogApi.defaultSource),
+      () => MockClient(
+          (_) async => http.Response.bytes(catalogBytes(modern), 200)),
+    );
+    expect(synced.generated, modern);
+    expect((await CatalogApi.load()).generated, modern);
+  });
+
+  test('only a missing v2 catalog falls back, with an isolated cache',
+      () async {
+    final directory = await mockCache();
+    const source = 'someone/skin-list';
 
     File cached(String name) => File('${directory.path}/$name');
     await cached('catalog.json.gz').writeAsBytes(bundled);
-    expect((await CatalogApi.load()).source, CatalogSource.bundled);
+    expect(
+        (await CatalogApi.load(source: source)).source, CatalogSource.bundled);
 
     final requests = <String>[];
     var status = 503;
@@ -135,7 +207,7 @@ void main() {
           : http.Response.bytes(bundled, 200);
     });
     Future<Catalog> sync() => http.runWithClient(
-        () => CatalogApi.sync(null, CatalogApi.defaultSource), () => mock);
+        () => CatalogApi.sync(null, source), () => mock);
 
     await expectLater(sync(), throwsA(contains('503')));
     expect(requests, everyElement(endsWith('catalog-v2.json.gz')));
@@ -150,23 +222,13 @@ void main() {
     expect(await cached('catalog-v1-fallback.json.gz').exists(), isTrue);
     expect(await cached('catalog-v2.json.gz').exists(), isFalse);
 
-    final modern = gzip.encode(utf8.encode(jsonEncode({
-      'schema': 1,
-      'generated': '2000-01-01T00:00:00Z',
-      'heroes': [],
-      'lists': {},
-      'packages': {
-        for (var i = 0; i < 1010; i++)
-          'https://github.com/Hehe1111111/bang-bang/releases/download/skins-${i % 3 + 1}/skin-$i.zip':
-              {'size': 1},
-      },
-    })));
+    final modern = catalogBytes(DateTime.utc(2000), packages: 1010);
     await cached('catalog-v2.json.gz').writeAsString('damaged cache');
     final fetched = await http.runWithClient(
-      () => CatalogApi.sync(catalog.generated, CatalogApi.defaultSource),
+      () => CatalogApi.sync(catalog.generated, source),
       () => MockClient((request) async => http.Response.bytes(modern, 200)),
     );
     expect(fetched.packages, hasLength(1010));
-    expect((await CatalogApi.load()).packages, hasLength(1010));
+    expect((await CatalogApi.load(source: source)).packages, hasLength(1010));
   });
 }

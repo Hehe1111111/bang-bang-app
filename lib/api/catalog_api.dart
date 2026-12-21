@@ -8,8 +8,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/catalog.dart';
 
-/// Loads the skin catalog. Order: last synced copy, then the copy bundled in
-/// the APK.
+/// Loads the skin catalog, keeping the APK's catalog as a freshness floor
+/// for the default repository.
 class CatalogApi {
   CatalogApi._();
 
@@ -41,6 +41,12 @@ class CatalogApi {
 
   static const _asset = 'assets/catalog.json.gz';
   static const _timeout = Duration(seconds: 45);
+  static final _defaultUrls = urlsFor(defaultSource);
+  static final _bundled = _loadBundled();
+
+  static bool _isDefaultRepo(List<String> urls) =>
+      urls.length == 2 &&
+      urls.first.toLowerCase() == _defaultUrls.first.toLowerCase();
 
   static Future<File> _cacheFile({bool fallback = false}) async {
     final directory = await getApplicationSupportDirectory();
@@ -71,16 +77,37 @@ class CatalogApi {
     return null;
   }
 
-  static Future<Catalog> load() async {
+  static Future<Catalog> _loadBundled() async {
+    final data = await rootBundle.load(_asset);
+    return compute(_decodeBundled,
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+  }
+
+  static Future<Catalog?> _newestDefaultV2(Catalog? cached) async {
+    try {
+      final bundled = await _bundled;
+      if (cached == null || cached.generated.isBefore(bundled.generated)) {
+        return bundled;
+      }
+    } catch (_) {
+      // A valid synced copy can still be used if the APK asset fails to load.
+    }
+    return cached;
+  }
+
+  static Future<Catalog> load({String source = defaultSource}) async {
     try {
       final modern = await _readCache(await _cacheFile());
-      if (modern != null) return modern;
+      if (modern != null) {
+        if (_isDefaultRepo(urlsFor(source))) {
+          return await _newestDefaultV2(modern) ?? modern;
+        }
+        return modern;
+      }
     } catch (_) {
       // The support directory may be unavailable.
     }
-    final data = await rootBundle.load(_asset);
-    final bundled = await compute(_decodeBundled,
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    final bundled = await _bundled;
     try {
       final fallback = await _readCache(await _cacheFile(fallback: true));
       if (fallback != null && !fallback.generated.isBefore(bundled.generated)) {
@@ -97,6 +124,7 @@ class CatalogApi {
   static Future<Catalog> sync(DateTime? current, String source) async {
     final urls = urlsFor(source);
     final isRepo = urls.length == 2;
+    final isDefaultRepo = _isDefaultRepo(urls);
     var missingV2 = false;
     Object? error;
     for (final fallback in [false, true]) {
@@ -119,13 +147,16 @@ class CatalogApi {
           }
           final catalog = await compute(_decodeLibrary, response.bodyBytes);
           final file = await _cacheFile(fallback: fallback);
-          // A v2 catalog supersedes the bundled or cached fallback regardless
-          // of generation time. Compare synced catalogs within the same version.
-          final baseline = isRepo && !fallback
-              ? (await _readCache(file))?.generated
-              : current;
+          var baseline = current;
+          if (isRepo && !fallback) {
+            // Compare v2 catalogs independently of a v1 fallback's timestamp.
+            final cached = await _readCache(file);
+            baseline = isDefaultRepo
+                ? (await _newestDefaultV2(cached))?.generated
+                : cached?.generated;
+          }
           if (baseline != null && catalog.generated.isBefore(baseline)) {
-            return await load();
+            return await load(source: source);
           }
           final tmp = File('${file.path}.tmp');
           await tmp.writeAsBytes(response.bodyBytes, flush: true);

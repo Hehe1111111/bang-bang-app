@@ -303,7 +303,7 @@ class AppState extends ChangeNotifier {
     _loadError = null;
     notifyListeners();
     try {
-      _catalog = await CatalogApi.load();
+      _catalog = await CatalogApi.load(source: _listSource);
     } catch (e) {
       _loadError = _msg(e);
     }
