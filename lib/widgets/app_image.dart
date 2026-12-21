@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
+const doriBaseArtwork = 'assets/dori_00.jpg';
+
 /// Liquipedia thumbnail to the original (1920x1080) file. Other URLs are
 /// returned unchanged.
 String fullImage(String url) {
@@ -112,6 +114,15 @@ class _AppImageState extends State<AppImage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.url == doriBaseArtwork) {
+      return Image.asset(
+        doriBaseArtwork,
+        width: double.infinity,
+        height: double.infinity,
+        fit: widget.fit,
+        alignment: widget.alignment,
+      );
+    }
     final candidates = _candidates;
     if (!isUsableImageUrl(widget.url) || _stage >= candidates.length) {
       return _Panel(label: widget.label);

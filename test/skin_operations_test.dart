@@ -24,7 +24,9 @@ const _effect = 'Art/android/shared.effect';
 class _Files {
   final Directory directory;
   final installs = <String>[];
+  final snapshots = <String>[];
   var offline = false;
+  var failNextGameCopy = false;
 
   /// Game writes left before the app "dies" and none succeed any more.
   int? writesLeft;
@@ -102,6 +104,16 @@ class _Files {
       case 'copyFiles':
         final src = (args['src'] as List).cast<String>();
         final dst = (args['dst'] as List).cast<String>();
+        for (var i = 0; i < dst.length; i++) {
+          if (dst[i].contains('/rollback/')) snapshots.add(src[i]);
+        }
+        if (failNextGameCopy && dst.any((p) => p.contains('/game/'))) {
+          failNextGameCopy = false;
+          for (var i = 0; i < src.length; i++) {
+            write(dst[i], File(src[i]).readAsStringSync());
+          }
+          throw PlatformException(code: 'COPY', message: 'write interrupted');
+        }
         if (writesLeft != null && dst.any((p) => p.contains('/game/'))) {
           for (var i = 0; i < src.length && writesLeft! > 0; i++) {
             write(dst[i], File(src[i]).readAsStringSync());
@@ -222,6 +234,26 @@ void main() {
     expect(files.live(_effect), 'original effect',
         reason: state.operation.message);
     expect(files.live(_atlas), 'original atlas');
+  });
+
+  test('rollback reuses fresh originals and snapshots existing skin files',
+      () async {
+    final state = await stateWith({});
+    await state.injectSkinFromFavorite(a);
+    expect(files.snapshots, isEmpty);
+
+    files.write(files.file('game/beta.dat').path, 'game beta data');
+    files.failNextGameCopy = true;
+    await state.injectSkinFromFavorite(b);
+
+    expect(state.operation.message, contains('write interrupted'));
+    expect(files.snapshots, unorderedEquals([
+      files.file('game/$_atlas').path,
+      files.file('game/$_effect').path,
+    ]));
+    expect(files.live(_atlas), 'original atlas+alpha');
+    expect(files.live(_effect), 'alpha effect');
+    expect(files.live('beta.dat'), 'game beta data');
   });
 
   for (final offline in [false, true]) {

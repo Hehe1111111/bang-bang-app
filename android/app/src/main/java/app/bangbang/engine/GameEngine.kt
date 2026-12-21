@@ -9,7 +9,6 @@ import app.bangbang.shizuku.IUnzipService
 import app.bangbang.shizuku.ShizukuManager
 import java.io.DataInputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 import android.util.Base64
@@ -35,95 +34,11 @@ sealed interface ExtractionStrategy {
     suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean>
 }
 
-internal const val PATCH_ENTRY = "bb_patch.json"
-
-private val UNITY_MAGIC = "UnityFS".toByteArray(Charsets.US_ASCII)
-
 class DirectStrategy : ExtractionStrategy {
     override suspend fun unzip(source: File, target: File) {
-        extract(source, target)
-    }
-
-    suspend fun extract(source: File, target: File, selected: Set<String>? = null) =
         withContext(Dispatchers.IO) {
-        if (!source.isFile || source.length() <= 0L) {
-            throw IllegalStateException("Source file not found or empty")
-        }
-        target.mkdirs()
-        val canonicalTarget = target.canonicalPath
-        val maxEntries = 10_000
-        val maxTotalUncompressed = 512L * 1024 * 1024 // 512 MB
-        var entries = 0
-        var totalUncompressed = 0L
-        // ZipFile reads the central directory first, so a truncated or
-        // incomplete archive fails here instead of extracting a partial set.
-        ZipFile(source).use { zf ->
-            val archiveEntries = zf.entries()
-            while (archiveEntries.hasMoreElements()) {
-                val entry = archiveEntries.nextElement()
-                entries++
-                if (entries > maxEntries) {
-                    throw SecurityException("Too many zip entries")
-                }
-                val entryName = entry.name
-                if (entryName == PATCH_ENTRY || selected != null && entryName !in selected) continue
-                if (entryName.contains("..") || entryName.startsWith("/") ||
-                    entryName.startsWith("\\") || File(entryName).isAbsolute
-                ) {
-                    throw SecurityException("Illegal zip entry: $entryName")
-                }
-                val outFile = File(target, entryName).canonicalFile
-                if (!outFile.path.startsWith(canonicalTarget + File.separator) &&
-                    outFile.path != canonicalTarget
-                ) {
-                    throw SecurityException("Zip entry '$entryName' attempts path traversal")
-                }
-                if (outFile.path == "$canonicalTarget/$PATCH_ENTRY") continue
-                if (entry.isDirectory) {
-                    outFile.mkdirs()
-                    continue
-                }
-                // Empty or broken files from community packages would replace
-                // working game files, so they are skipped instead.
-                if (entry.size == 0L) continue
-                outFile.parentFile?.mkdirs()
-                var written = 0L
-                zf.getInputStream(entry).use { input ->
-                    val head = ByteArray(UNITY_MAGIC.size)
-                    var headLen = 0
-                    if (entryName.endsWith(".unity3d", ignoreCase = true)) {
-                        while (headLen < head.size) {
-                            val n = input.read(head, headLen, head.size - headLen)
-                            if (n < 0) break
-                            headLen += n
-                        }
-                        if (headLen < head.size || !head.contentEquals(UNITY_MAGIC)) return@use
-                    }
-                    FileOutputStream(outFile).use { out ->
-                        if (headLen > 0) {
-                            out.write(head, 0, headLen)
-                            written += headLen
-                            totalUncompressed += headLen
-                        }
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        var read = input.read(buffer)
-                        while (read > 0) {
-                            totalUncompressed += read
-                            if (totalUncompressed > maxTotalUncompressed) {
-                                throw SecurityException("Zip exceeds maximum uncompressed size")
-                            }
-                            out.write(buffer, 0, read)
-                            written += read
-                            read = input.read(buffer)
-                        }
-                    }
-                }
-                if (written > 0L && entry.size >= 0L && written != entry.size) {
-                    throw IllegalStateException(
-                        "Incomplete entry '$entryName': expected ${entry.size} bytes, wrote $written"
-                    )
-                }
-            }
+            check(source.isFile && source.length() > 0L) { "Source file not found or empty" }
+            ZipFile(source).use { extractSkinEntries(it, target) }
         }
     }
 
@@ -317,22 +232,24 @@ object GameEngine {
             GameScope.requireStage(target.canonicalPath)
             val cache = File(checkNotNull(appContext?.getExternalFilesDir(null)), "skin_cache")
             require(zip.canonicalFile.parentFile == cache.canonicalFile)
-            val patch = if (files == null) ZipFile(zip).use { archive ->
-                archive.getEntry(PATCH_ENTRY)?.let { entry ->
-                    require(entry.size in 1L..(8L * 1024 * 1024)) { "Invalid skin patch size" }
-                    val data = ByteArray(entry.size.toInt())
-                    DataInputStream(archive.getInputStream(entry)).use { input ->
-                        input.readFully(data)
-                        require(input.read() == -1) { "Invalid skin patch size" }
-                    }
-                    String(data, Charsets.UTF_8).also { parsePatch(it) }
-                }
-            } else null
-            DirectStrategy().extract(zip, target, files)
-            val extracted = target.walkTopDown().filter { it.isFile }
-                .map { it.relativeTo(target).invariantSeparatorsPath }.toList()
-            mapOf("files" to extracted, "patch" to patch)
+            check(zip.isFile && zip.length() > 0L) { "Source file not found or empty" }
+            ZipFile(zip).use { archive ->
+                val patch = if (files == null) readSkinPatch(archive)?.also { parsePatch(it) } else null
+                val extracted = extractSkinEntries(archive, target, files)
+                mapOf("files" to extracted, "patch" to patch)
+            }
         }
+
+    private fun readSkinPatch(archive: ZipFile): String? {
+        val entry = archive.getEntry(PATCH_ENTRY) ?: return null
+        require(entry.size in 1L..(8L * 1024 * 1024)) { "Invalid skin patch size" }
+        val data = ByteArray(entry.size.toInt())
+        DataInputStream(archive.getInputStream(entry)).use { input ->
+            input.readFully(data)
+            require(input.read() == -1) { "Invalid skin patch size" }
+        }
+        return String(data, Charsets.UTF_8)
+    }
 
     private fun parsePatch(json: String): JSONObject {
         val patch = JSONObject(json)

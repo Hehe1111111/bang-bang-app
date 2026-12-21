@@ -18,26 +18,30 @@ class MainActivity : FlutterActivity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** Notifies Flutter whenever the Activity resumes (e.g. user returns from Settings). */
-    private var resumeEventSink: EventChannel.EventSink? = null
+    /** Reports foreground and Shizuku status changes to the current Flutter engine. */
+    private var lifecycleChannel: EventChannel? = null
+    private var lifecycleEventSink: EventChannel.EventSink? = null
+    private val shizukuListener: () -> Unit = { lifecycleEventSink?.success("shizuku") }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        EventChannel(
+        val channel = EventChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "app.bangbang/lifecycle"
-        ).setStreamHandler(object : EventChannel.StreamHandler {
+        )
+        lifecycleChannel = channel
+        channel.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                resumeEventSink = events
+                lifecycleEventSink = events
+                // Shizuku can finish connecting between Flutter's first status read and subscription.
+                events?.success("shizuku")
             }
             override fun onCancel(arguments: Any?) {
-                resumeEventSink = null
+                lifecycleEventSink = null
             }
         })
-        ShizukuManager.onChange = {
-            runOnUiThread { resumeEventSink?.success("shizuku") }
-        }
+        ShizukuManager.addListener(shizukuListener)
         GameEngine.init(applicationContext)
 
         MethodChannel(
@@ -228,11 +232,18 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         ShizukuManager.refresh()
         // Tell Flutter the app is in foreground so it can re-check storage/env.
-        resumeEventSink?.success("resume")
+        lifecycleEventSink?.success("resume")
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        ShizukuManager.removeListener(shizukuListener)
+        lifecycleChannel?.setStreamHandler(null)
+        lifecycleChannel = null
+        lifecycleEventSink = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onDestroy() {
-        ShizukuManager.onChange = null
         scope.cancel()
         super.onDestroy()
     }

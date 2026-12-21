@@ -39,7 +39,7 @@ internal fun scopedCopy(source: File, target: File): Boolean {
     parent.mkdirs()
     val temporary = File.createTempFile(".bb-copy-", ".tmp", parent)
     try {
-        src.copyTo(temporary, overwrite = true)
+        src.copyTo(temporary, overwrite = true, bufferSize = 64 * 1024)
         check(temporary.renameTo(dst)) { "Could not replace $dst" }
     } finally {
         temporary.delete()

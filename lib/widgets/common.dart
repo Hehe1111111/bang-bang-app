@@ -48,9 +48,13 @@ String formatBytes(int bytes) {
   return '${(bytes / 1024).ceil()} KB';
 }
 
-/// Official landscape splash first, then the first skin image, then the icon.
+/// Official splash first, then bundled hero art, skin images and the icon.
 String heroArtwork(HeroEntry hero) {
   if (isUsableImageUrl(hero.heroInfo.art)) return hero.heroInfo.art;
+  // Older Dori catalogs only have an image for Seabreeze Whimsy.
+  if (hero.heroInfo.id == 134 && hero.heroInfo.name.toLowerCase() == 'dori') {
+    return doriBaseArtwork;
+  }
   for (final s in hero.skins) {
     if (isUsableImageUrl(s.image)) return s.image;
   }
@@ -58,8 +62,11 @@ String heroArtwork(HeroEntry hero) {
 }
 
 /// Width over height of the file behind [heroArtwork].
-double heroArtAspect(HeroEntry hero) =>
-    heroArtwork(hero) == hero.heroInfo.portraitIcon ? 1 : 16 / 9;
+double heroArtAspect(HeroEntry hero) {
+  final art = heroArtwork(hero);
+  if (art == doriBaseArtwork) return 0.5;
+  return art == hero.heroInfo.portraitIcon ? 1 : 16 / 9;
+}
 
 const _months = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',

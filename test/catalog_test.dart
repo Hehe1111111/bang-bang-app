@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:bang_bang/api/catalog_api.dart';
 import 'package:bang_bang/models/catalog.dart';
 import 'package:bang_bang/models/models.dart';
+import 'package:bang_bang/widgets/common.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,6 +25,23 @@ void main() {
         expect(catalog.cosmetics[c], isNotEmpty, reason: c.label);
       }
     }
+  });
+
+  test('Dori uses bundled base art with an older cached catalog', () async {
+    final cached = CatalogApi.decode(bundled, CatalogSource.library);
+    final dori = cached.heroes.singleWhere((h) => h.heroInfo.id == 134);
+    final base = dori.skins.singleWhere((skin) => skin.id == 1);
+    final skin = dori.skins.singleWhere((skin) => skin.id == 2);
+
+    expect(dori.heroInfo.name, 'Dori');
+    expect(base.name, 'Shepherd of Smiles');
+    expect(skin.name, 'Seabreeze Whimsy');
+    expect(skin.image, endsWith('/dori_01.jpg'));
+    expect(dori.defaultSkins.single.skinInfo, skin.id);
+    expect(heroArtwork(dori), 'assets/dori_00.jpg');
+    expect(heroArtAspect(dori), 0.5);
+    expect((await rootBundle.load(heroArtwork(dori))).lengthInBytes,
+        greaterThan(0));
   });
 
   test('sorts catalog heroes case-insensitively with optional fields absent',

@@ -827,7 +827,7 @@ class AppState extends ChangeNotifier {
       await temp.rename(index.path);
     }
 
-    final backups = <String>[];
+    final backups = <String>{};
     for (final path in paths) {
       final refreshed = !dirty.contains(path) &&
           written.containsKey(path) &&
@@ -995,10 +995,14 @@ class AppState extends ChangeNotifier {
     final changed = [...writes.keys, ...deletes];
     final existing = changed.where((path) => current[path] != null).toList();
     final rollback = '${stage.path}/rollback';
+    // A backup made in this operation already holds the live bytes. Only
+    // previously backed-up paths need a separate copy of their live version.
+    final needsSnapshot =
+        existing.where((path) => !backups.contains(path)).toList();
     final backedUp = await EngineService.copyFiles(
-        existing.map((path) => '${game.assetsDir}/$path').toList(),
-        existing.map((path) => '$rollback/$path').toList());
-    if (backedUp.any((ok) => !ok)) {
+        needsSnapshot.map((path) => '${game.assetsDir}/$path').toList(),
+        needsSnapshot.map((path) => '$rollback/$path').toList());
+    if (backedUp.length != needsSnapshot.length || backedUp.any((ok) => !ok)) {
       throw StateError('Game files changed during preparation');
     }
 
@@ -1044,13 +1048,18 @@ class AppState extends ChangeNotifier {
       await saveIndex();
     } catch (_) {
       final restored = await EngineService.copyFiles(
-          existing.map((path) => '$rollback/$path').toList(),
+          existing
+              .map((path) =>
+                  '${backups.contains(path) ? originals.path : rollback}/$path')
+              .toList(),
           existing.map((path) => '${game.assetsDir}/$path').toList());
       await EngineService.deleteFiles(changed
           .where((path) => current[path] == null)
           .map((path) => '${game.assetsDir}/$path')
           .toList());
-      if (restored.every((ok) => ok)) await saveIndex(clean);
+      if (restored.length == existing.length && restored.every((ok) => ok)) {
+        await saveIndex(clean);
+      }
       rethrow;
     }
     _manifest = next;
