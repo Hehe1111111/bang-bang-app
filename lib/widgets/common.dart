@@ -64,7 +64,7 @@ String heroArtwork(HeroEntry hero) {
 /// Width over height of the file behind [heroArtwork].
 double heroArtAspect(HeroEntry hero) {
   final art = heroArtwork(hero);
-  if (art == doriBaseArtwork) return 0.5;
+  if (art == doriBaseArtwork) return 240 / 390;
   return art == hero.heroInfo.portraitIcon ? 1 : 16 / 9;
 }
 

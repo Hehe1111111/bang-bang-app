@@ -1,7 +1,7 @@
 name: bang_bang
 description: "Skin manager for Mobile Legends: Bang Bang."
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
-version: 1.0.4+35
+version: 1.0.5+36
 
 environment:
   sdk: ^3.6.2

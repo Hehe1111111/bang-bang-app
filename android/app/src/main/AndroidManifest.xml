@@ -12,6 +12,10 @@
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <queries>
+        <!-- Any Shizuku build, including forks under another package. -->
+        <intent>
+            <action android:name="rikka.shizuku.intent.action.REQUEST_BINDER" />
+        </intent>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.mobile.legends" />
         <package android:name="com.vng.mlbbvn" />

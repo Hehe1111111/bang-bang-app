@@ -5,12 +5,18 @@ class BaseStats {
   final String physicalDefense;
   final String movementSpeed;
 
+  /// Health and mana restored per second; '' when the hero has none.
+  final String hpRegen;
+  final String manaRegen;
+
   const BaseStats({
     this.hp = '',
     this.mana = '',
     this.physicalAttack = '',
     this.physicalDefense = '',
     this.movementSpeed = '',
+    this.hpRegen = '',
+    this.manaRegen = '',
   });
 
   factory BaseStats.fromJson(Map<String, dynamic> json) => BaseStats(
@@ -19,6 +25,8 @@ class BaseStats {
         physicalAttack: json['physicalAttack'] as String? ?? '',
         physicalDefense: json['physicalDefense'] as String? ?? '',
         movementSpeed: json['movementSpeed'] as String? ?? '',
+        hpRegen: json['hpRegen'] as String? ?? '',
+        manaRegen: json['manaRegen'] as String? ?? '',
       );
 }
 
@@ -180,6 +188,36 @@ class SkinToSkin {
       );
 }
 
+/// The transformed form of a skin, packaged apart from the normal one.
+class TransformSkin {
+  final String name;
+  final String stage;
+
+  /// Id of the skin in [HeroEntry.skins] this is the form of.
+  final int base;
+  final String image;
+  final String sc;
+
+  const TransformSkin({
+    this.name = '',
+    this.stage = '',
+    this.base = 0,
+    this.image = '',
+    this.sc = '',
+  });
+
+  /// Name it is installed and saved under, apart from the normal skin's.
+  String get label => '$name · ${stage.isEmpty ? 'Transformed' : stage}';
+
+  factory TransformSkin.fromJson(Map<String, dynamic> json) => TransformSkin(
+        name: json['name'] as String? ?? '',
+        stage: json['stage'] as String? ?? '',
+        base: json['base'] as int? ?? 0,
+        image: json['image'] as String? ?? '',
+        sc: json['sc'] as String? ?? '',
+      );
+}
+
 class HeroEntry {
   final HeroInfo heroInfo;
   final Skill skill;
@@ -187,6 +225,7 @@ class HeroEntry {
   final List<DefaultSkin> defaultSkins;
   final List<List<SkinToSkin>> skinToSkin;
   final List<CustomSkin> customSkins;
+  final List<TransformSkin> transforms;
 
   const HeroEntry({
     this.heroInfo = const HeroInfo(),
@@ -195,6 +234,7 @@ class HeroEntry {
     this.defaultSkins = const [],
     this.skinToSkin = const [],
     this.customSkins = const [],
+    this.transforms = const [],
   });
 
   factory HeroEntry.fromJson(Map<String, dynamic> json) => HeroEntry(
@@ -217,6 +257,9 @@ class HeroEntry {
             .toList(),
         customSkins: (json['customSkins'] as List? ?? const [])
             .map((e) => CustomSkin.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        transforms: (json['transforms'] as List? ?? const [])
+            .map((e) => TransformSkin.fromJson(e as Map<String, dynamic>))
             .toList(),
       );
 }

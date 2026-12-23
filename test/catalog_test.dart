@@ -2,12 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show decodeImageFromList;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:bang_bang/api/catalog_api.dart';
 import 'package:bang_bang/models/catalog.dart';
 import 'package:bang_bang/models/models.dart';
+import 'package:bang_bang/widgets/app_image.dart';
 import 'package:bang_bang/widgets/common.dart';
 
 void main() {
@@ -27,21 +29,83 @@ void main() {
     }
   });
 
-  test('Dori uses bundled base art with an older cached catalog', () async {
-    final cached = CatalogApi.decode(bundled, CatalogSource.library);
-    final dori = cached.heroes.singleWhere((h) => h.heroInfo.id == 134);
-    final base = dori.skins.singleWhere((skin) => skin.id == 1);
-    final skin = dori.skins.singleWhere((skin) => skin.id == 2);
-
+  test('Dori has splash art, and bundled art for an older cached catalog',
+      () async {
+    final dori = catalog.heroes.singleWhere((h) => h.heroInfo.id == 134);
     expect(dori.heroInfo.name, 'Dori');
-    expect(base.name, 'Shepherd of Smiles');
-    expect(skin.name, 'Seabreeze Whimsy');
-    expect(skin.image, endsWith('/dori_01.jpg'));
-    expect(dori.defaultSkins.single.skinInfo, skin.id);
-    expect(heroArtwork(dori), 'assets/dori_00.jpg');
-    expect(heroArtAspect(dori), 0.5);
-    expect((await rootBundle.load(heroArtwork(dori))).lengthInBytes,
-        greaterThan(0));
+    expect(isUsableImageUrl(heroArtwork(dori)), isTrue);
+    expect(heroArtAspect(dori), 16 / 9);
+    expect(dori.heroInfo.lane, isNotEmpty);
+    expect(dori.skill.skillInfo, hasLength(4));
+
+    const old = HeroEntry(heroInfo: HeroInfo(id: 134, name: 'Dori'));
+    expect(heroArtwork(old), 'assets/dori_00.jpg');
+    // The game card is 240x390; a 256x512 copy of it looks stretched.
+    expect(heroArtAspect(old), 240 / 390);
+    final image = await decodeImageFromList(
+        (await rootBundle.load(heroArtwork(old))).buffer.asUint8List());
+    expect(image.width / image.height, closeTo(240 / 390, 0.005));
+  });
+
+  test('no hero lists a skin or a package twice', () {
+    for (final hero in catalog.heroes) {
+      final name = hero.heroInfo.name;
+      final names = [
+        for (final s in hero.skins)
+          s.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '')
+      ];
+      expect(names.toSet().length, names.length, reason: '$name names');
+      expect(hero.skins.map((s) => s.id).toSet().length, hero.skins.length,
+          reason: '$name ids');
+      final links = hero.defaultSkins.map((d) => d.sc).where((l) => l != '');
+      expect(links.toSet().length, links.length, reason: '$name packages');
+      final ids = hero.skins.map((s) => s.id).toSet();
+      expect(hero.defaultSkins.every((d) => ids.contains(d.skinInfo)), isTrue,
+          reason: '$name links a removed skin');
+    }
+  });
+
+  test('every hero has believable base stats', () {
+    for (final hero in catalog.heroes) {
+      final b = hero.heroInfo.baseStats;
+      final name = hero.heroInfo.name;
+      void within(String value, num min, num max, String stat) {
+        final n = num.tryParse(value);
+        expect(n != null && n >= min && n <= max, isTrue,
+            reason: '$name $stat is "$value"');
+      }
+
+      within(b.hp, 800, 3500, 'HP');
+      within(b.hpRegen, 1, 30, 'HP per second');
+      within(b.physicalAttack, 80, 160, 'attack');
+      within(b.physicalDefense, 8, 40, 'defense');
+      within(b.movementSpeed, 200, 300, 'speed');
+      // Heroes on energy or without a resource show no mana.
+      if (b.mana.isNotEmpty) {
+        within(b.mana, 300, 1500, 'mana');
+        within(b.manaRegen, 1, 15, 'mana per second');
+      }
+    }
+  });
+
+  test('transformed forms point at a listed skin and an indexed package', () {
+    for (final hero in catalog.heroes) {
+      for (final form in hero.transforms) {
+        expect(hero.skins.any((s) => s.id == form.base), isTrue,
+            reason: form.label);
+        expect(catalog.packages[form.sc]?.blobSha.length, 40,
+            reason: form.label);
+        expect(hero.skins.any((s) => s.name == form.label), isFalse,
+            reason: form.label);
+      }
+    }
+    final parsed = HeroEntry.fromJson({
+      'transforms': [
+        {'name': 'Codename - Storm', 'stage': 'Final form', 'base': 3, 'sc': 'x'}
+      ],
+    }).transforms.single;
+    expect(parsed.label, 'Codename - Storm · Final form');
+    expect(parsed.base, 3);
   });
 
   test('sorts catalog heroes case-insensitively with optional fields absent',
@@ -75,6 +139,7 @@ void main() {
         for (final d in h.defaultSkins) d.sc,
         for (final g in h.skinToSkin)
           for (final s in g) s.sc,
+        for (final f in h.transforms) f.sc,
       ],
       for (final l in catalog.cosmetics.values)
         for (final c in l) c.sc,

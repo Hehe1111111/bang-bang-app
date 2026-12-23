@@ -477,25 +477,29 @@ class _TransformsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final forms = hero.transforms;
     final groups = hero.skinToSkin.where((g) => g.isNotEmpty).toList();
-    if (groups.isEmpty) {
+    if (forms.isEmpty && groups.isEmpty) {
       return const SliverToBoxAdapter(
         child: Padding(
           padding: EdgeInsets.only(top: 48),
           child: EmptyState(
             icon: Icons.swap_horiz_rounded,
             title: 'No transforms',
-            message: 'This hero has no skin to skin packages.',
+            message: 'Transformed looks for this hero will appear here.',
           ),
         ),
       );
     }
     return sliverCentered(
       SliverList.separated(
-        itemCount: groups.length,
+        itemCount: forms.length + groups.length,
         separatorBuilder: (_, __) => const SizedBox(height: 4),
         itemBuilder: (context, i) {
-          final group = groups[i];
+          if (i < forms.length) {
+            return _FormTile(hero: hero, form: forms[i]);
+          }
+          final group = groups[i - forms.length];
           return _TransformTile(
             hero: hero,
             from: _skinForId(hero, group.first.skinInfo),
@@ -504,6 +508,55 @@ class _TransformsTab extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// A transformed form: installed and restored like a normal skin, so a hero
+/// has one active look across the Skins and Transforms tabs.
+class _FormTile extends StatelessWidget {
+  final HeroEntry hero;
+  final TransformSkin form;
+
+  const _FormTile({required this.hero, required this.form});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.read<AppState>();
+    final id = hero.heroInfo.id;
+    final label = form.label;
+    final sc = form.sc;
+    final active = context.select((AppState s) => s.isActiveSkin(id, label));
+    final operation =
+        context.select((AppState s) => s.skinOperation(id, label));
+    final saved = context.select((AppState s) => s.isFavorite(id, label));
+    final pkg = context.select((AppState s) => s.packageFor(sc));
+    final meta = packageMeta(pkg, sc);
+
+    return ArtworkCard(
+      title: form.name,
+      subtitle: form.stage.isEmpty ? 'Transformed' : form.stage,
+      imageUrl: form.image,
+      meta: meta.text,
+      metaWarn: meta.warn,
+      warning: meta.note,
+      active: active,
+      unavailable: sc.isEmpty || (pkg != null && !pkg.available),
+      quiet: sc.isEmpty,
+      busy: operation.progress != null,
+      progress: operation.progress?.overallFraction,
+      progressLabel: operation.progress?.stepLabel ?? '',
+      enabled: !operation.running,
+      favorite: saved,
+      onFavorite: () {
+        if (state.isFavorite(id, label)) {
+          state.removeFavorite(id, label);
+        } else {
+          state.addFavorite(hero, label, form.image, sc);
+        }
+      },
+      onAction: () => state.injectSkin(hero, label, form.image, sc),
+      onRestore: () => state.restoreSkin(id, label),
     );
   }
 }
@@ -571,7 +624,9 @@ class _AboutTab extends StatelessWidget {
 
     final stats = <MapEntry<String, String>>[
       MapEntry('HP', b.hp),
+      MapEntry('HP per second', b.hpRegen),
       MapEntry('Mana', b.mana),
+      MapEntry('Mana per second', b.manaRegen),
       MapEntry('Physical attack', b.physicalAttack),
       MapEntry('Physical defense', b.physicalDefense),
       MapEntry('Movement speed', b.movementSpeed),

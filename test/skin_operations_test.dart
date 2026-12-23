@@ -20,6 +20,15 @@ class _TestPaths extends PathProviderPlatform {
 
 const _atlas = 'UI/android/Atlas_Hero_Head.unity3d';
 const _effect = 'Art/android/shared.effect';
+const _packList = 'Art/android/Unity5Resource.ini';
+
+String _packed(List<String> names) => [
+      for (final name in names) ...['_', name, '2'],
+      'x.mat',
+      'x',
+      '4',
+      '',
+    ].join('\r\n');
 
 class _Files {
   final Directory directory;
@@ -27,6 +36,9 @@ class _Files {
   final snapshots = <String>[];
   var offline = false;
   var failNextGameCopy = false;
+
+  /// Whether each skin also ships its hero's model.
+  var models = false;
 
   /// Game writes left before the app "dies" and none succeed any more.
   int? writesLeft;
@@ -78,8 +90,10 @@ class _Files {
         }
         installs.add(skin);
         write('$target/$skin.dat', skin);
+        final model = 'Art/android/h/hero_${skin}_skin.unity3d';
+        if (models) write('$target/$model', skin);
         return {
-          'files': [_effect, '$skin.dat'],
+          'files': [_effect, '$skin.dat', if (models) model],
           'patch': jsonEncode({
             'v': 1,
             'files': {
@@ -215,6 +229,75 @@ void main() {
     await state.restoreSkin(a.heroId, a.skinName);
     expect(files.live(_atlas), 'original atlas');
     expect(files.live(_effect), 'original effect');
+  });
+
+  group('models inside the shared pack', () {
+    const all = ['Hero_Alpha_skin', 'hero_beta_skin', 'hero_other_skin'];
+    setUp(() {
+      files.models = true;
+      files.write(files.file('game/$_packList').path, _packed(all));
+    });
+
+    test('leave the list while installed and return on restore', () async {
+      final state = await stateWith({});
+      await state.injectSkinFromFavorite(a);
+      expect(files.live(_packList), _packed(all.sublist(1)),
+          reason: state.operation.message);
+      await state.injectSkinFromFavorite(b);
+      await state.injectSkinFromFavorite(b);
+      expect(files.live(_packList), _packed(all.sublist(2)));
+      expect(files.file('bb_originals/$_packList').readAsStringSync(),
+          _packed(all));
+      await state.restoreSkin(a.heroId, a.skinName);
+      expect(files.live(_packList), _packed([all[0], all[2]]));
+      await state.restoreSkin(b.heroId, b.skinName);
+      expect(files.live(_packList), _packed(all));
+      expect(files.file('bb_originals/$_packList').existsSync(), isFalse);
+    });
+
+    test('follow a list the game updated', () async {
+      final state = await stateWith({});
+      await state.injectSkinFromFavorite(a);
+      final updated = [...all, 'hero_new_skin'];
+      files.write(files.file('game/$_packList').path, _packed(updated));
+      await state.injectSkinFromFavorite(b);
+      expect(files.live(_packList), _packed(updated.sublist(2)));
+      await state.restoreSkin(a.heroId, a.skinName);
+      await state.restoreSkin(b.heroId, b.skinName);
+      expect(files.live(_packList), _packed(updated));
+    });
+
+    test('stay on the list when their file is gone', () async {
+      final state = await stateWith({});
+      await state.injectSkinFromFavorite(a);
+      files.file('game/Art/android/h/hero_alpha_skin.unity3d').deleteSync();
+      await state.injectSkinFromFavorite(b);
+      expect(files.live(_packList), _packed([all[0], all[2]]));
+    });
+
+    test('a failed install puts the list back', () async {
+      final state = await stateWith({});
+      files.failNextGameCopy = true;
+      await state.injectSkinFromFavorite(a);
+      expect(files.live(_packList), _packed(all));
+    });
+
+    test('no list is made when the game has none', () async {
+      files.file('game/$_packList').deleteSync();
+      final state = await stateWith({});
+      await state.injectSkinFromFavorite(a);
+      expect(files.live(_effect), 'alpha effect',
+          reason: state.operation.message);
+      expect(files.file('game/$_packList').existsSync(), isFalse);
+    });
+
+    test('other skins leave the list alone', () async {
+      files.models = false;
+      final state = await stateWith({});
+      await state.injectSkinFromFavorite(a);
+      expect(files.live(_packList), _packed(all));
+      expect(files.file('bb_originals/$_packList').existsSync(), isFalse);
+    });
   });
 
   test('an interrupted switch never saves a skin file as the original',

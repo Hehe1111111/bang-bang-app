@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import app.bangbang.BuildConfig
@@ -20,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuProvider
 
 /** Owns the Shizuku connection on the main thread. */
 object ShizukuManager {
@@ -27,6 +29,9 @@ object ShizukuManager {
     private const val PACKAGE = "moe.shizuku.privileged.api"
     private const val FIRST_REQUEST_CODE = 1001
     private const val PERMISSION_TIMEOUT_MS = 30_000L
+    // Shizuku 13.6.0 lists no apps under "Authorized applications" on Android 17 (API 37),
+    // so the prompt behind Allow is the only way in there (RikkaApps/Shizuku issue 2095).
+    private const val BROKEN_APP_LIST_API = 37
     // The server allows 30 seconds for the user service process to start.
     private const val BIND_TIMEOUT_MS = 32_000L
     private const val ATTEMPTS = 2
@@ -107,8 +112,13 @@ object ShizukuManager {
         refresh()
     }
 
+    /** Forks can install under another package, so ask who owns Shizuku's permission. */
+    private fun managerPackage(): String = runCatching {
+        app.packageManager.getPermissionInfo(ShizukuProvider.PERMISSION, 0).packageName
+    }.getOrNull() ?: PACKAGE
+
     private fun unavailable(confirmedStopped: Boolean = false) {
-        val installed = runCatching { app.packageManager.getApplicationInfo(PACKAGE, 0) }.isSuccess
+        val installed = runCatching { app.packageManager.getApplicationInfo(managerPackage(), 0) }.isSuccess
         if (!installed) {
             waiting?.cancel()
             set(State.NOT_INSTALLED, "Install Shizuku and start its service.")
@@ -132,7 +142,7 @@ object ShizukuManager {
     }
 
     fun open(): Boolean {
-        val intent = app.packageManager.getLaunchIntentForPackage(PACKAGE) ?: return false
+        val intent = app.packageManager.getLaunchIntentForPackage(managerPackage()) ?: return false
         return runCatching { app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
     }
 
@@ -159,13 +169,17 @@ object ShizukuManager {
                     if (connection != null || connecting?.isActive == true) reset("Shizuku permission lost")
                     if (Shizuku.shouldShowRequestPermissionRationale()) {
                         finishPermissionRequest()
-                        set(State.BLOCKED, "Allow Bang Bang in Shizuku > Authorized applications.")
+                        set(State.BLOCKED, if (Build.VERSION.SDK_INT >= BROKEN_APP_LIST_API)
+                            "Allow Bang Bang in Shizuku > Authorized applications. If that list is empty, update Shizuku (13.6.0 cannot list apps on Android 17)."
+                        else "Allow Bang Bang in Shizuku > Authorized applications.")
                     } else if (permissionTimeout != null) {
                         set(State.NO_PERMISSION, "Respond to the permission prompt from Shizuku.")
                     } else if (permissionDenied) {
                         set(State.NO_PERMISSION, "Shizuku permission was denied. Tap Allow to try again.")
                     } else {
-                        set(State.NO_PERMISSION, "Allow Bang Bang to use Shizuku.")
+                        set(State.NO_PERMISSION, if (Build.VERSION.SDK_INT >= BROKEN_APP_LIST_API)
+                            "Tap Allow and accept Shizuku's prompt. Bang Bang may not show in Shizuku's app list on Android 17."
+                        else "Allow Bang Bang to use Shizuku.")
                     }
                 }
                 else -> {

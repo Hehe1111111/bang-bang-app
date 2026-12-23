@@ -379,6 +379,9 @@ class AppState extends ChangeNotifier {
   String _currentLink(Favorite fav) {
     for (final h in heroes) {
       if (h.heroInfo.id != fav.heroId) continue;
+      for (final t in h.transforms) {
+        if (t.label == fav.skinName && t.sc.isNotEmpty) return t.sc;
+      }
       for (final s in h.skins) {
         if (s.name != fav.skinName) continue;
         for (final d in h.defaultSkins) {
@@ -727,6 +730,33 @@ class AppState extends ChangeNotifier {
     return File('${cache.path}/${category.id}_${_sanitizeFileName(title)}.zip');
   }
 
+  /// The game's list of what its shared pack holds. A name on it is loaded from
+  /// the pack, so a skin file of that name is never read.
+  static const _packList = 'Art/android/Unity5Resource.ini';
+
+  /// [list] without the model records (`_`, name, `2`) of [names], which are
+  /// lower case. The game then loads those from their own files.
+  static String _unpackedList(String list, Set<String> names) {
+    final lines = list.split('\r\n');
+    final kept = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      if (i + 2 < lines.length &&
+          lines[i] == '_' &&
+          lines[i + 2] == '2' &&
+          names.contains(lines[i + 1].toLowerCase())) {
+        i += 2;
+      } else {
+        kept.add(lines[i]);
+      }
+    }
+    return kept.join('\r\n');
+  }
+
+  static String? _modelName(String path) =>
+      path.startsWith('Art/android/') && path.endsWith('.unity3d')
+          ? path.split('/').last.replaceFirst('.unity3d', '').toLowerCase()
+          : null;
+
   /// The only way skins and Extras change game files. [incoming] takes the
   /// place of [slot]; without it the slot is restored.
   Future<void> _applySkinChange(GameTarget game, String slot, Directory stage,
@@ -794,10 +824,13 @@ class AppState extends ChangeNotifier {
       ...previous.expand(_skinPaths),
       if (incoming != null) ..._skinPaths(incoming),
       ...dirty,
+      _packList,
     }.toList();
     final live = paths.map((p) => '${game.assetsDir}/$p').toList();
     final fingerprints = await EngineService.fileFingerprints(live);
     final current = Map<String, String?>.fromIterables(paths, fingerprints);
+    // Never ours to add when the game has none.
+    if (current[_packList] == null) paths.remove(_packList);
     final previouslyInstalled = installed.expand(_skinPaths).toSet();
     final refreshedPaths = <String>{};
     // A file still the size an unlisted Extra wrote is that Extra's, not an
@@ -884,6 +917,7 @@ class AppState extends ChangeNotifier {
     }
 
     for (final path in paths) {
+      if (path == _packList) continue;
       bool owns(InjectedSkin skin) =>
           skin.files.contains(path) || skin.patchFiles.containsKey(path);
       final owners = next.where(owns).toList();
@@ -989,6 +1023,37 @@ class AppState extends ChangeNotifier {
         } else if (added.contains(path) && current[path] != null) {
           deletes.add(path);
         }
+      }
+    }
+
+    if (paths.contains(_packList)) {
+      final original = '${originals.path}/$_packList';
+      final list = latin1.decode(await File(original).readAsBytes());
+      final packed = list.toLowerCase().split('\r\n').toSet();
+      final candidates = next
+          .expand((skin) => skin.files)
+          .where((path) => packed.contains(_modelName(path)))
+          .toSet()
+          .toList();
+      final prints = await EngineService.fileFingerprints(
+          candidates.map((path) => '${game.assetsDir}/$path').toList());
+      // A name without its file must stay on the list, or nothing loads.
+      final names = {
+        for (final (i, path) in candidates.indexed)
+          if (writes.containsKey(path) ||
+              (prints[i] != null && !deletes.contains(path)))
+            _modelName(path)!,
+      };
+      final unpacked = _unpackedList(list, names);
+      if (unpacked != list) {
+        final output = File('$patched/$_packList');
+        await output.parent.create(recursive: true);
+        await output.writeAsBytes(latin1.encode(unpacked), flush: true);
+        writes[_packList] = output.path;
+      } else {
+        // A backup made just now is what the game already holds.
+        if (!backups.contains(_packList)) writes[_packList] = original;
+        released.add(_packList);
       }
     }
 
