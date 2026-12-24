@@ -68,7 +68,7 @@ class _Cancelled implements Exception {
 }
 
 class AppState extends ChangeNotifier {
-  static const _syncEvery = Duration(hours: 12);
+  static const _syncEvery = Duration(minutes: 30);
   static const _maxCacheBytes = 1500 * 1024 * 1024;
 
   /// Asks before the running game is closed. Set by the UI.
@@ -89,6 +89,7 @@ class AppState extends ChangeNotifier {
   List<Favorite> _favorites = [];
   List<InjectedSkin> _manifest = [];
   Map<int, String> _activeSkins = const {};
+  List<Favorite> _outdatedSkins = const [];
   List<History> _history = [];
   Set<String> _injectedCosmetics = {};
 
@@ -304,6 +305,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       _catalog = await CatalogApi.load(source: _listSource);
+      _updateActiveSkins();
     } catch (e) {
       _loadError = _msg(e);
     }
@@ -363,6 +365,7 @@ class AppState extends ChangeNotifier {
     String? error;
     try {
       _catalog = await CatalogApi.sync(_catalog?.generated, _listSource);
+      _updateActiveSkins();
       _loadError = null;
     } on SocketException {
       error = 'No internet connection';
@@ -524,7 +527,31 @@ class AppState extends ChangeNotifier {
       for (final skin in _manifest)
         if (skin.extra.isEmpty) skin.heroId: skin.skinName
     };
+    _outdatedSkins = [
+      for (final skin in _manifest)
+        if (_isOutdated(skin)) _asFavorite(skin)
+    ];
   }
+
+  /// The installed package carries the start of its checksum in its name, so a
+  /// fixed package in the catalog is seen without any download.
+  bool _isOutdated(InjectedSkin skin) {
+    if (skin.extra.isNotEmpty || skin.cachedZip.isEmpty) return false;
+    final info = packageFor(_currentLink(_asFavorite(skin)));
+    if (info == null || !info.available || info.blobSha.length < 8) {
+      return false;
+    }
+    return !skin.cachedZip.endsWith('-${info.blobSha.substring(0, 8)}.zip');
+  }
+
+  /// Installed skins with a newer package than the one in the game.
+  List<Favorite> get outdatedSkins => _outdatedSkins;
+
+  bool isOutdatedSkin(int heroId, String skinName) => _outdatedSkins
+      .any((fav) => fav.heroId == heroId && fav.skinName == skinName);
+
+  Future<void> updateInstalledSkins() => _installAll(_outdatedSkins, 0,
+      doing: 'Updating installed skins', done: 'Updated');
 
   Map<int, String> get activeSkins => _activeSkins;
 
@@ -932,8 +959,7 @@ class AppState extends ChangeNotifier {
         // Another owner replaced the whole file: the patches go on top of it.
         final whole = owners
             .where((skin) =>
-                skin.files.contains(path) &&
-                !skin.patchFiles.containsKey(path))
+                skin.files.contains(path) && !skin.patchFiles.containsKey(path))
             .lastOrNull;
         if (whole != null) {
           final base = await copyOf(whole, path);
@@ -1291,16 +1317,25 @@ class AppState extends ChangeNotifier {
     if (_operation.running) return;
     final all = batchFavorites(selected);
     if (all.isEmpty) return;
-    final fresh =
-        all.where((f) => !isActiveSkin(f.heroId, f.skinName)).toList();
+    final fresh = all
+        .where((f) =>
+            !isActiveSkin(f.heroId, f.skinName) ||
+            isOutdatedSkin(f.heroId, f.skinName))
+        .toList();
     final reinstall = fresh.isEmpty;
     final pending = reinstall ? all : fresh;
-    final skipped = all.length - pending.length;
+    await _installAll(pending, all.length - pending.length,
+        doing:
+            reinstall ? 'Reinstalling saved skins' : 'Installing saved skins',
+        done: reinstall ? 'Reinstalled' : 'Installed');
+  }
 
+  Future<void> _installAll(List<Favorite> pending, int skipped,
+      {required String doing, required String done}) async {
+    if (_operation.running || pending.isEmpty) return;
     _operation = OperationState(
       running: true,
-      message:
-          reinstall ? 'Reinstalling saved skins' : 'Installing saved skins',
+      message: doing,
       total: pending.length,
       stepTotal: _injectStepCount,
     );
@@ -1347,8 +1382,7 @@ class AppState extends ChangeNotifier {
           : '';
       _operation = OperationState(
         running: false,
-        message:
-            '${reinstall ? 'Reinstalled' : 'Installed'} $ok, skipped $skipped, failed ${failures.length}'
+        message: '$done $ok, skipped $skipped, failed ${failures.length}'
             '${failures.isNotEmpty ? '\n$shown$extra' : ''}'
             '${_notices.map((n) => '\n$n').join()}',
         done: ok,

@@ -9,7 +9,7 @@ Inspired by [groovyrey/yuyu](https://github.com/groovyrey/yuyu), with its own de
 ## How it works
 
 - **Skins** download straight from public source repos. Every link is pinned to a commit and every file is checked against its checksum. When a link is gone the app tries other links to the identical file.
-- **New skins** arrive by themselves: the app looks for a newer skin list every 12 hours. Offline, it keeps using the list it has.
+- **New skins** arrive by themselves: the app looks for a newer skin list when it opens, at most every 30 minutes. Offline, it keeps using the list it has.
 - **Game safety:** files never change while Mobile Legends runs. The app asks once, closes the game, confirms it is gone, then writes. Without Shizuku it cannot see other apps, so there is no such check.
 - **Labels:** each skin shows its size, build date and whether the package is complete.
 
@@ -20,7 +20,7 @@ Inspired by [groovyrey/yuyu](https://github.com/groovyrey/yuyu), with its own de
 3. Install and start Shizuku, then allow Bang Bang in Settings.
 4. Open **Heroes**, pick a hero and tap **Install** on a skin. Saved skins can be installed together from **Saved**.
 
-**Reinstall** applies an active skin again. **Restore** puts back the game files the app saved before the first install.
+**Reinstall** applies an active skin again. **Restore** puts back the game files the app saved before the first install. When a fixed package of an installed skin is out, the Heroes page offers **Update all**.
 
 This repo holds the app and its APK releases. The skins and the skin list are in [bang-bang](https://github.com/Hehe1111111/bang-bang).
 

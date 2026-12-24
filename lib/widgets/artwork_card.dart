@@ -19,6 +19,9 @@ class ArtworkCard extends StatelessWidget {
   final String description;
   final String actionLabel;
   final bool active;
+
+  /// Installed, but a fixed package is out.
+  final bool outdated;
   final bool unavailable;
 
   /// Quieter look for items that cannot be installed at all.
@@ -43,6 +46,7 @@ class ArtworkCard extends StatelessWidget {
     this.description = '',
     this.actionLabel = 'Install',
     this.active = false,
+    this.outdated = false,
     this.unavailable = false,
     this.quiet = false,
     this.busy = false,
@@ -193,6 +197,13 @@ class ArtworkCard extends StatelessWidget {
   }
 
   Widget _action() {
+    if (active && outdated && onAction != null) {
+      return PanelButton(
+        label: 'Update',
+        icon: Icons.update_rounded,
+        onPressed: enabled ? onAction : null,
+      );
+    }
     if (active) {
       return PanelButton(
         label: onAction == null ? 'Active' : 'Reinstall',

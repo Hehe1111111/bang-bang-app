@@ -195,3 +195,34 @@ class SetupBanner extends StatelessWidget {
     return Padding(padding: padding, child: SetupCard(step: step));
   }
 }
+
+/// Offers the fixed packages of installed skins in one tap.
+class UpdateBanner extends StatelessWidget {
+  final EdgeInsetsGeometry padding;
+
+  const UpdateBanner({super.key, this.padding = EdgeInsets.zero});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.read<AppState>();
+    final count = context.select((AppState s) => s.outdatedSkins.length);
+    final running = context.select((AppState s) => s.operation.running);
+    if (count == 0 || !context.select((AppState s) => s.isReady)) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: padding,
+      child: SetupCard(
+        step: SetupStep(
+          icon: Icons.update_rounded,
+          title: count == 1
+              ? '1 installed skin was fixed'
+              : '$count installed skins were fixed',
+          message: 'Update to put the fixed files in the game.',
+          actionLabel: count == 1 ? 'Update' : 'Update all',
+          onAction: running ? null : state.updateInstalledSkins,
+        ),
+      ),
+    );
+  }
+}

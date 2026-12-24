@@ -23,11 +23,14 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     final state = context.read<AppState>();
     final favs = context.select((AppState state) => state.favorites);
     context.select((AppState state) => state.activeSkins);
+    context.select((AppState state) => state.outdatedSkins);
     final running = context.select((AppState state) => state.operation.running);
     final selected = _selection?.intersection(favs.toSet()) ?? <Favorite>{};
     final targets = state.batchFavorites(selected);
     final reinstall = targets.isNotEmpty &&
-        targets.every((f) => state.isActiveSkin(f.heroId, f.skinName));
+        targets.every((f) =>
+            state.isActiveSkin(f.heroId, f.skinName) &&
+            !state.isOutdatedSkin(f.heroId, f.skinName));
     final cs = context.colors;
 
     return SafeArea(
@@ -137,6 +140,8 @@ class _FavoriteRow extends StatelessWidget {
         .select((AppState s) => s.skinOperation(fav.heroId, fav.skinName));
     final active = context
         .select((AppState s) => s.isActiveSkin(fav.heroId, fav.skinName));
+    final outdated = context
+        .select((AppState s) => s.isOutdatedSkin(fav.heroId, fav.skinName));
     final op = operation.progress;
     final pkg = context.select((AppState s) => s.packageFor(fav.skinSc));
     final unavailable = fav.skinSc.isEmpty || (pkg != null && !pkg.available);
@@ -156,9 +161,9 @@ class _FavoriteRow extends StatelessWidget {
         spacing: 4,
         children: [
           PanelButton(
-            label: 'Reinstall',
-            icon: Icons.check_rounded,
-            quiet: true,
+            label: outdated ? 'Update' : 'Reinstall',
+            icon: outdated ? Icons.update_rounded : Icons.check_rounded,
+            quiet: !outdated,
             onPressed: operation.running
                 ? null
                 : () => state.injectSkinFromFavorite(fav),

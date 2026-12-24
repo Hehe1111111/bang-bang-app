@@ -405,6 +405,48 @@ void main() {
     expect(state.operation.message, startsWith('Reinstalled 2'));
   });
 
+  test('an installed skin with a fixed package is offered and updated',
+      () async {
+    final first = await stateWith({});
+    final hero = first.heroes.firstWhere((h) => h.defaultSkins
+        .any((d) => (first.packageFor(d.sc)?.blobSha ?? '').length >= 8));
+    final link = hero.defaultSkins
+        .firstWhere((d) => (first.packageFor(d.sc)?.blobSha ?? '').length >= 8);
+    final skin = hero.skins.firstWhere((s) => s.id == link.skinInfo);
+    final id = hero.heroInfo.id;
+    final fav = Favorite(
+        heroName: hero.heroInfo.name,
+        heroId: id,
+        skinName: skin.name,
+        skinSc: link.sc);
+    final state = await stateWith({
+      'favorites': jsonEncode([fav.toJson()]),
+      'injected_manifest': jsonEncode([
+        {
+          'heroName': fav.heroName,
+          'heroId': id,
+          'skinName': fav.skinName,
+          'skinSc': 'an older link',
+          'files': [_effect],
+          'cachedZip': 'old-00000000.zip',
+        },
+        {
+          'heroName': 'Alpha',
+          'heroId': 9001,
+          'skinName': 'Not in the list',
+          'files': <String>[],
+          'cachedZip': 'alpha.zip',
+        },
+      ]),
+    });
+    expect(state.outdatedSkins.map((f) => f.skinName), [fav.skinName]);
+    expect(state.isOutdatedSkin(id, fav.skinName), isTrue);
+    await state.updateInstalledSkins();
+    expect(state.operation.message, startsWith('Updated 1'));
+    expect(state.outdatedSkins, isEmpty);
+    expect(state.isActiveSkin(id, fav.skinName), isTrue);
+  });
+
   const emote = CosmeticItem(title: 'Emote', sc: 'PK-emote');
   const trail = CosmeticItem(title: 'Trail', sc: 'PK-trail');
   const banner = CosmeticItem(title: 'Banner', sc: 'PK-atlas');

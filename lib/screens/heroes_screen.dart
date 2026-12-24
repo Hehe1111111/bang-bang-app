@@ -207,6 +207,11 @@ class _HeroesScreenState extends State<HeroesScreen>
                 padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
               ),
             ),
+            const SliverToBoxAdapter(
+              child: UpdateBanner(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+              ),
+            ),
             SliverPersistentHeader(
               key: _filterKey,
               pinned: true,

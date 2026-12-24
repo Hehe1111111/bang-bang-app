@@ -356,6 +356,8 @@ class _SkinTile extends StatelessWidget {
     final sc = _skinLink(hero, skin);
     final active =
         context.select((AppState s) => s.isActiveSkin(id, skin.name));
+    final outdated =
+        context.select((AppState s) => s.isOutdatedSkin(id, skin.name));
     final operation =
         context.select((AppState s) => s.skinOperation(id, skin.name));
     final saved = context.select((AppState s) => s.isFavorite(id, skin.name));
@@ -370,6 +372,7 @@ class _SkinTile extends StatelessWidget {
       metaWarn: meta.warn,
       warning: meta.note,
       active: active,
+      outdated: outdated,
       unavailable: sc.isEmpty || (pkg != null && !pkg.available),
       quiet: sc.isEmpty,
       busy: operation.progress != null,
@@ -433,6 +436,8 @@ class _CustomTile extends StatelessWidget {
     final sc = custom.sc;
     final active =
         context.select((AppState s) => s.isActiveSkin(id, custom.name));
+    final outdated =
+        context.select((AppState s) => s.isOutdatedSkin(id, custom.name));
     final operation =
         context.select((AppState s) => s.skinOperation(id, custom.name));
     final saved = context.select((AppState s) => s.isFavorite(id, custom.name));
@@ -450,6 +455,7 @@ class _CustomTile extends StatelessWidget {
       metaWarn: meta.warn,
       warning: meta.note,
       active: active,
+      outdated: outdated,
       unavailable: sc.isEmpty || (pkg != null && !pkg.available),
       quiet: sc.isEmpty,
       busy: operation.progress != null,
@@ -527,6 +533,8 @@ class _FormTile extends StatelessWidget {
     final label = form.label;
     final sc = form.sc;
     final active = context.select((AppState s) => s.isActiveSkin(id, label));
+    final outdated =
+        context.select((AppState s) => s.isOutdatedSkin(id, label));
     final operation =
         context.select((AppState s) => s.skinOperation(id, label));
     final saved = context.select((AppState s) => s.isFavorite(id, label));
@@ -541,6 +549,7 @@ class _FormTile extends StatelessWidget {
       metaWarn: meta.warn,
       warning: meta.note,
       active: active,
+      outdated: outdated,
       unavailable: sc.isEmpty || (pkg != null && !pkg.available),
       quiet: sc.isEmpty,
       busy: operation.progress != null,
@@ -580,6 +589,8 @@ class _TransformTile extends StatelessWidget {
     final label = '${from?.name ?? '?'} → ${to?.name ?? '?'}';
     final active =
         context.select((AppState s) => s.isActiveSkin(hero.heroInfo.id, label));
+    final outdated = context
+        .select((AppState s) => s.isOutdatedSkin(hero.heroInfo.id, label));
     final operation = context
         .select((AppState s) => s.skinOperation(hero.heroInfo.id, label));
     final pkg = context.select((AppState s) => s.packageFor(sc));
@@ -597,6 +608,7 @@ class _TransformTile extends StatelessWidget {
       warning: meta.note,
       actionLabel: 'Transform',
       active: active,
+      outdated: outdated,
       onRestore: () => state.restoreSkin(hero.heroInfo.id, label),
       unavailable: !usable || (pkg != null && !pkg.available),
       busy: operation.progress != null,
