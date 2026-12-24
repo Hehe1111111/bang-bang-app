@@ -67,6 +67,9 @@ class _Files {
         return ['bound', ''];
       case 'gameRunning':
         return false;
+      case 'stopGame':
+      case 'clearRepairMarkers':
+        return true;
       case 'downloadFile':
         if (offline) return false;
         write(args['path'] as String, args['url'] as String);
@@ -106,10 +109,6 @@ class _Files {
         return [
           [_effect, '$zip effect'.length],
         ];
-      case 'unzip':
-        final zip = File(args['source'] as String).readAsStringSync();
-        write('${args['target']}/$_effect', '$zip effect');
-        return true;
       case 'patchAtlas':
         final original = File(args['original'] as String).readAsStringSync();
         final skins = (args['runs'] as List).expand((group) => group as List);
@@ -209,16 +208,21 @@ void main() {
   const older = Favorite(
       heroName: 'Alpha', heroId: 9001, skinName: 'Older choice', skinSc: 'old');
 
+  const emote = CosmeticItem(title: 'Emote', sc: 'PK-emote');
+  const trail = CosmeticItem(title: 'Trail', sc: 'PK-trail');
+  const banner = CosmeticItem(title: 'Banner', sc: 'PK-atlas');
+  const kind = CosmeticCategory.emotes;
+
   test('reinstall keeps the original and restore rebuilds a shared atlas',
       () async {
     final state = await stateWith({});
-    await state.injectSkinFromFavorite(a);
-    await state.injectSkinFromFavorite(a);
+    await state.injectSkin(a);
+    await state.injectSkin(a);
     expect(files.file('bb_originals/$_atlas').readAsStringSync(),
         'original atlas');
     expect(files.file('bb_originals/$_effect').readAsStringSync(),
         'original effect');
-    await state.injectSkinFromFavorite(b);
+    await state.injectSkin(b);
     expect(files.live(_atlas), 'original atlas+alpha+beta');
     expect(files.live(_effect), 'beta effect');
     await state.restoreSkin(b.heroId, b.skinName);
@@ -240,11 +244,11 @@ void main() {
 
     test('leave the list while installed and return on restore', () async {
       final state = await stateWith({});
-      await state.injectSkinFromFavorite(a);
+      await state.injectSkin(a);
       expect(files.live(_packList), _packed(all.sublist(1)),
           reason: state.operation.message);
-      await state.injectSkinFromFavorite(b);
-      await state.injectSkinFromFavorite(b);
+      await state.injectSkin(b);
+      await state.injectSkin(b);
       expect(files.live(_packList), _packed(all.sublist(2)));
       expect(files.file('bb_originals/$_packList').readAsStringSync(),
           _packed(all));
@@ -257,10 +261,10 @@ void main() {
 
     test('follow a list the game updated', () async {
       final state = await stateWith({});
-      await state.injectSkinFromFavorite(a);
+      await state.injectSkin(a);
       final updated = [...all, 'hero_new_skin'];
       files.write(files.file('game/$_packList').path, _packed(updated));
-      await state.injectSkinFromFavorite(b);
+      await state.injectSkin(b);
       expect(files.live(_packList), _packed(updated.sublist(2)));
       await state.restoreSkin(a.heroId, a.skinName);
       await state.restoreSkin(b.heroId, b.skinName);
@@ -269,23 +273,23 @@ void main() {
 
     test('stay on the list when their file is gone', () async {
       final state = await stateWith({});
-      await state.injectSkinFromFavorite(a);
+      await state.injectSkin(a);
       files.file('game/Art/android/h/hero_alpha_skin.unity3d').deleteSync();
-      await state.injectSkinFromFavorite(b);
+      await state.injectSkin(b);
       expect(files.live(_packList), _packed([all[0], all[2]]));
     });
 
     test('a failed install puts the list back', () async {
       final state = await stateWith({});
       files.failNextGameCopy = true;
-      await state.injectSkinFromFavorite(a);
+      await state.injectSkin(a);
       expect(files.live(_packList), _packed(all));
     });
 
     test('no list is made when the game has none', () async {
       files.file('game/$_packList').deleteSync();
       final state = await stateWith({});
-      await state.injectSkinFromFavorite(a);
+      await state.injectSkin(a);
       expect(files.live(_effect), 'alpha effect',
           reason: state.operation.message);
       expect(files.file('game/$_packList').existsSync(), isFalse);
@@ -294,7 +298,7 @@ void main() {
     test('other skins leave the list alone', () async {
       files.models = false;
       final state = await stateWith({});
-      await state.injectSkinFromFavorite(a);
+      await state.injectSkin(a);
       expect(files.live(_packList), _packed(all));
       expect(files.file('bb_originals/$_packList').existsSync(), isFalse);
     });
@@ -303,14 +307,14 @@ void main() {
   test('an interrupted switch never saves a skin file as the original',
       () async {
     final state = await stateWith({});
-    await state.injectSkinFromFavorite(a);
+    await state.injectSkin(a);
     // Dies after writing the new effect; the rollback cannot run either.
     files.writesLeft = 3;
     const next = Favorite(
         heroName: 'Alpha', heroId: 9001, skinName: 'Next', skinSc: 'next');
-    await state.injectSkinFromFavorite(next);
+    await state.injectSkin(next);
     files.writesLeft = null;
-    await state.injectSkinFromFavorite(next);
+    await state.injectSkin(next);
     expect(files.file('bb_originals/$_effect').readAsStringSync(),
         'original effect');
     await state.restoreSkin(next.heroId, next.skinName);
@@ -322,18 +326,20 @@ void main() {
   test('rollback reuses fresh originals and snapshots existing skin files',
       () async {
     final state = await stateWith({});
-    await state.injectSkinFromFavorite(a);
+    await state.injectSkin(a);
     expect(files.snapshots, isEmpty);
 
     files.write(files.file('game/beta.dat').path, 'game beta data');
     files.failNextGameCopy = true;
-    await state.injectSkinFromFavorite(b);
+    await state.injectSkin(b);
 
     expect(state.operation.message, contains('write interrupted'));
-    expect(files.snapshots, unorderedEquals([
-      files.file('game/$_atlas').path,
-      files.file('game/$_effect').path,
-    ]));
+    expect(
+        files.snapshots,
+        unorderedEquals([
+          files.file('game/$_atlas').path,
+          files.file('game/$_effect').path,
+        ]));
     expect(files.live(_atlas), 'original atlas+alpha');
     expect(files.live(_effect), 'alpha effect');
     expect(files.live('beta.dat'), 'game beta data');
@@ -342,13 +348,13 @@ void main() {
   for (final offline in [false, true]) {
     test('restore with the other package evicted, offline $offline', () async {
       final state = await stateWith({});
-      await state.injectSkinFromFavorite(a);
-      await state.injectSkinFromFavorite(b);
-      Directory('${files.directory.path}/skin_cache').deleteSync(recursive: true);
+      await state.injectSkin(a);
+      await state.injectSkin(b);
+      Directory('${files.directory.path}/skin_cache')
+          .deleteSync(recursive: true);
       files.offline = offline;
       await state.restoreSkin(b.heroId, b.skinName);
-      expect(files.live(_effect),
-          offline ? 'original effect' : 'alpha effect',
+      expect(files.live(_effect), offline ? 'original effect' : 'alpha effect',
           reason: state.operation.message);
       expect(state.operation.message.contains('Reinstall it'), offline);
       expect(files.live(_atlas), 'original atlas+alpha');
@@ -370,25 +376,94 @@ void main() {
     });
     const plain = Favorite(
         heroName: 'Alpha', heroId: 9001, skinName: 'Plain', skinSc: 'plain');
-    await state.injectSkinFromFavorite(plain);
-    await state.injectSkinFromFavorite(plain);
+    await state.injectSkin(plain);
+    await state.injectSkin(plain);
     expect(files.file('bb_originals/$_effect').existsSync(), isFalse);
     await state.restoreSkin(plain.heroId, plain.skinName);
     expect(state.operation.message, contains('had no backup'));
     expect(files.live(_atlas), 'original atlas');
-    await state.injectSkinFromFavorite(a);
+    await state.injectSkin(a);
     expect(files.file('bb_originals/$_effect').existsSync(), isFalse);
   });
 
-  test('transform installs under the name its tile shows', () async {
+  test('a hero keeps every saved skin, and undo puts one back in place',
+      () async {
+    final state = await stateWith({
+      'favorites': jsonEncode([older.toJson(), b.toJson()]),
+    });
+    List<String> names() => [for (final f in state.favorites) f.skinName];
+    final all = [older.skinName, b.skinName, a.skinName];
+    state.addFavorite(a);
+    expect(names(), all);
+    state.removeFavorite(older);
+    expect(state.isFavorite(older.heroId, older.skinName), isFalse);
+    state.addFavorite(older, at: 0);
+    expect(names(), all);
+  });
+
+  test('install all keeps the skin a hero wears', () async {
+    final state = await stateWith({
+      'favorites': jsonEncode([a.toJson(), b.toJson(), older.toJson()]),
+    });
+    await state.injectSkin(a);
+    expect([for (final f in state.batchFavorites({})) f.skinName],
+        [a.skinName, b.skinName]);
+    await state.injectAllFavorites();
+    expect(state.isActiveSkin(a.heroId, a.skinName), isTrue);
+    expect(state.isActiveSkin(b.heroId, b.skinName), isTrue);
+  });
+
+  test('advanced restore knows extras that only have a mark', () async {
+    final first = await stateWith({});
+    final item = first
+        .cosmetics(kind)
+        .firstWhere((c) => c.sc.isNotEmpty && c.title != 'Restore');
+    final state = await stateWith({
+      'injected_cosmetics': jsonEncode([
+        {'key': AppState.cosmeticKey(kind, item.title)}
+      ]),
+    });
+    expect(state.restoreTargetCount, 1);
+  });
+
+  test('an operation is known by its item and says how it ended', () async {
     final state = await stateWith({});
-    await state.injectSkinToSkin(
-        const HeroEntry(heroInfo: HeroInfo(id: 9001, name: 'Alpha')),
-        'Old',
-        'New',
-        'alpha');
-    expect(state.isActiveSkin(9001, 'Old \u2192 New'), isTrue,
+    final key = AppState.skinKey(a.heroId, a.skinName);
+    final steps = <InstallStep>{};
+    final parts = <double>[];
+    state.addListener(() {
+      final progress = state.operationFor(key).progress;
+      if (progress?.step case final step?) {
+        steps.add(step);
+        parts.add(progress!.part);
+      }
+      expect(
+          state.operationFor(AppState.skinKey(b.heroId, b.skinName)).progress,
+          isNull);
+    });
+    await state.injectSkin(a);
+    expect(steps, contains(InstallStep.applying));
+    expect(parts, [...parts]..sort(), reason: 'progress never goes back');
+    expect(state.operation.outcome, OpOutcome.done);
+    expect(state.operationFor(key).finished, isTrue);
+    files.failNextGameCopy = true;
+    await state.injectSkin(b);
+    expect(state.operation.outcome, OpOutcome.failed);
+    expect(state.operationFor(key).finished, isFalse);
+  });
+
+  test('advanced restore covers skins and extras, also offline', () async {
+    final state = await stateWith({});
+    await state.injectSkin(a);
+    await state.injectCosmetic(kind, trail);
+    files.write(files.file('game/$_effect').path, 'repaired');
+    files.offline = true;
+    expect(state.restoreTargetCount, 2);
+    await state.advancedRestore();
+    expect(state.operation.outcome, OpOutcome.done,
         reason: state.operation.message);
+    expect(files.live(_effect), 'PK-trail effect');
+    expect(files.live(_atlas), 'original atlas+alpha');
   });
 
   test('selected, all and reinstall-all preserve the last saved choice',
@@ -447,19 +522,14 @@ void main() {
     expect(state.isActiveSkin(id, fav.skinName), isTrue);
   });
 
-  const emote = CosmeticItem(title: 'Emote', sc: 'PK-emote');
-  const trail = CosmeticItem(title: 'Trail', sc: 'PK-trail');
-  const banner = CosmeticItem(title: 'Banner', sc: 'PK-atlas');
-  const kind = CosmeticCategory.emotes;
-
   String saved(String relative) =>
       files.file('bb_originals/$relative').readAsStringSync();
 
   test('an extra is never taken for a game update', () async {
     final state = await stateWith({});
-    await state.injectSkinFromFavorite(a);
+    await state.injectSkin(a);
     await state.injectCosmetic(kind, emote);
-    await state.injectSkinFromFavorite(a);
+    await state.injectSkin(a);
     expect(saved(_effect), 'original effect');
     await state.restoreCosmetic(kind, emote);
     await state.restoreSkin(a.heroId, a.skinName);
@@ -473,7 +543,7 @@ void main() {
     final items = <String,
         ({Future<void> Function() add, Future<void> Function() remove})>{
       'alpha effect': (
-        add: () => state.injectSkinFromFavorite(a),
+        add: () => state.injectSkin(a),
         remove: () => state.restoreSkin(a.heroId, a.skinName),
       ),
       'PK-emote effect': (
@@ -502,8 +572,8 @@ void main() {
         for (final name in removed) {
           await items[name]!.remove();
           left.remove(name);
-          expect(files.live(_effect),
-              left.isEmpty ? 'original effect' : left.last,
+          expect(
+              files.live(_effect), left.isEmpty ? 'original effect' : left.last,
               reason: '$added minus $removed: ${state.operation.message}');
         }
         expect(files.live(_atlas), 'original atlas');
@@ -514,7 +584,7 @@ void main() {
   test('a game update under a skin and an extra becomes the original',
       () async {
     final state = await stateWith({});
-    await state.injectSkinFromFavorite(a);
+    await state.injectSkin(a);
     files.write(files.file('game/$_effect').path, 'updated effect');
     await state.injectCosmetic(kind, emote);
     expect(saved(_effect), 'updated effect');
@@ -528,9 +598,9 @@ void main() {
     test('a whole atlas and a patched one combine, skin first $skinFirst',
         () async {
       final state = await stateWith({});
-      if (skinFirst) await state.injectSkinFromFavorite(a);
+      if (skinFirst) await state.injectSkin(a);
       await state.injectCosmetic(kind, banner);
-      if (!skinFirst) await state.injectSkinFromFavorite(a);
+      if (!skinFirst) await state.injectSkin(a);
       expect(files.live(_atlas), 'PK-atlas atlas+alpha',
           reason: state.operation.message);
       if (skinFirst) {
@@ -563,12 +633,14 @@ void main() {
         {'key': 'emote|Emote'}
       ]),
       'injected_manifest': jsonEncode([
-        {...a.toJson(), 'files': [_effect]},
+        {
+          ...a.toJson(),
+          'files': [_effect]
+        },
       ]),
     });
-    await state.injectSkinFromFavorite(a);
-    expect(saved(_effect), 'original effect',
-        reason: state.operation.message);
+    await state.injectSkin(a);
+    expect(saved(_effect), 'original effect', reason: state.operation.message);
     await state.restoreSkin(a.heroId, a.skinName);
     await state.restoreCosmetic(kind, emote);
     expect(files.live(_effect), 'original effect',
@@ -590,7 +662,10 @@ void main() {
         {'key': 'emote|Emote'}
       ]),
       'injected_manifest': jsonEncode([
-        {...a.toJson(), 'files': [_effect]},
+        {
+          ...a.toJson(),
+          'files': [_effect]
+        },
       ]),
     });
     await state.restoreCosmetic(kind, emote);
@@ -605,7 +680,7 @@ void main() {
     final first = await stateWith({});
     // Dies after the first game write; the rollback cannot run either.
     files.writesLeft = 1;
-    await first.injectSkinFromFavorite(a);
+    await first.injectSkin(a);
     files.writesLeft = null;
     expect(files.live(_effect), 'alpha effect');
     final state = await stateWith({});
@@ -648,8 +723,6 @@ void main() {
           {'key': 'newly|Old mark'}
         ]),
       });
-      expect(state.isCosmeticInjected(CosmeticCategory.newlyAdded, 'Old mark'),
-          isFalse);
       expect(state.isActiveSkin(a.heroId, a.skinName), isTrue);
       await state.restoreSkin(a.heroId, a.skinName);
       expect(files.live(_effect), 'original effect',

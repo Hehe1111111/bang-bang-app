@@ -100,18 +100,15 @@ class SkillInfo {
 }
 
 class Skill {
-  final int skillCount;
   final List<String> skillType;
   final List<SkillInfo> skillInfo;
 
   const Skill({
-    this.skillCount = 0,
     this.skillType = const [],
     this.skillInfo = const [],
   });
 
   factory Skill.fromJson(Map<String, dynamic> json) => Skill(
-        skillCount: json['skillCount'] as int? ?? 0,
         skillType: (json['skillType'] as List?)?.cast<String>() ?? const [],
         skillInfo: (json['skillInfo'] as List? ?? const [])
             .map((e) => SkillInfo.fromJson(e as Map<String, dynamic>))
@@ -176,18 +173,6 @@ class CustomSkin {
       );
 }
 
-class SkinToSkin {
-  final int skinInfo;
-  final String sc;
-
-  const SkinToSkin({this.skinInfo = 0, this.sc = ''});
-
-  factory SkinToSkin.fromJson(Map<String, dynamic> json) => SkinToSkin(
-        skinInfo: json['skinInfo'] as int? ?? 0,
-        sc: json['sc'] as String? ?? '',
-      );
-}
-
 /// The transformed form of a skin, packaged apart from the normal one.
 class TransformSkin {
   final String name;
@@ -218,12 +203,47 @@ class TransformSkin {
       );
 }
 
+enum LookKind {
+  skin('Skins'),
+  custom('Custom'),
+  transform('Transforms');
+
+  const LookKind(this.label);
+
+  final String label;
+}
+
+/// Anything that can be installed on a hero: a skin, a custom skin or a
+/// transformed form. A hero wears one of them at a time.
+class HeroLook {
+  final LookKind kind;
+
+  /// Name it is installed and saved under.
+  final String name;
+  final String title;
+  final String type;
+  final String note;
+  final String image;
+
+  /// Package link, or '' when there is none.
+  final String sc;
+
+  const HeroLook({
+    required this.kind,
+    required this.name,
+    required this.image,
+    required this.sc,
+    String? title,
+    this.type = '',
+    this.note = '',
+  }) : title = title ?? name;
+}
+
 class HeroEntry {
   final HeroInfo heroInfo;
   final Skill skill;
   final List<Skin> skins;
   final List<DefaultSkin> defaultSkins;
-  final List<List<SkinToSkin>> skinToSkin;
   final List<CustomSkin> customSkins;
   final List<TransformSkin> transforms;
 
@@ -232,10 +252,42 @@ class HeroEntry {
     this.skill = const Skill(),
     this.skins = const [],
     this.defaultSkins = const [],
-    this.skinToSkin = const [],
     this.customSkins = const [],
     this.transforms = const [],
   });
+
+  List<HeroLook> get looks {
+    // The first link listed for a skin counts.
+    final links = {for (final d in defaultSkins.reversed) d.skinInfo: d.sc};
+    return [
+      for (final s in skins)
+        HeroLook(
+          kind: LookKind.skin,
+          name: s.name,
+          type: s.type,
+          image: s.image,
+          sc: links[s.id] ?? '',
+        ),
+      for (final c in customSkins)
+        HeroLook(
+          kind: LookKind.custom,
+          name: c.name,
+          type: c.author.isEmpty ? 'Custom skin' : 'Custom skin · ${c.author}',
+          note: c.note,
+          image: c.image,
+          sc: c.sc,
+        ),
+      for (final t in transforms)
+        HeroLook(
+          kind: LookKind.transform,
+          name: t.label,
+          title: t.name,
+          type: t.stage.isEmpty ? 'Transformed' : t.stage,
+          image: t.image,
+          sc: t.sc,
+        ),
+    ];
+  }
 
   factory HeroEntry.fromJson(Map<String, dynamic> json) => HeroEntry(
         heroInfo: json['heroInfo'] is Map<String, dynamic>
@@ -249,11 +301,6 @@ class HeroEntry {
             .toList(),
         defaultSkins: (json['defaultSkins'] as List? ?? const [])
             .map((e) => DefaultSkin.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        skinToSkin: (json['skinToSkin'] as List? ?? const [])
-            .map((group) => (group as List)
-                .map((e) => SkinToSkin.fromJson(e as Map<String, dynamic>))
-                .toList())
             .toList(),
         customSkins: (json['customSkins'] as List? ?? const [])
             .map((e) => CustomSkin.fromJson(e as Map<String, dynamic>))
@@ -279,7 +326,6 @@ class CosmeticItem {
 }
 
 enum CosmeticCategory {
-  newlyAdded('newly', 'Newly added'),
   emotes('emote', 'Emotes'),
   trails('trail', 'Trails'),
   recalls('recall', 'Recalls'),

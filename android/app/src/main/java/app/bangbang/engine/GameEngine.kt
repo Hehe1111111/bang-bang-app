@@ -3,9 +3,8 @@ package app.bangbang.engine
 import android.content.Context
 import android.os.Build
 import android.os.Environment
-import android.os.Process
 import android.provider.Settings
-import app.bangbang.shizuku.IUnzipService
+import app.bangbang.shizuku.IGameFileService
 import app.bangbang.shizuku.ShizukuManager
 import java.io.DataInputStream
 import java.io.File
@@ -14,7 +13,6 @@ import java.util.zip.ZipFile
 import android.util.Base64
 import android.util.Log
 import org.json.JSONObject
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,26 +24,13 @@ data class GameTarget(
     val dataDir: File
 )
 
-sealed interface ExtractionStrategy {
-    suspend fun unzip(source: File, target: File)
-    suspend fun deleteFolder(path: File)
+sealed interface FileStrategy {
     suspend fun deleteFiles(paths: List<File>)
     /** Copies src to dst (parents created, dst overwritten); false when src is missing. */
     suspend fun copyFiles(pairs: List<Pair<File, File>>): List<Boolean>
 }
 
-class DirectStrategy : ExtractionStrategy {
-    override suspend fun unzip(source: File, target: File) {
-        withContext(Dispatchers.IO) {
-            check(source.isFile && source.length() > 0L) { "Source file not found or empty" }
-            ZipFile(source).use { extractSkinEntries(it, target) }
-        }
-    }
-
-    override suspend fun deleteFolder(path: File) {
-        withContext(Dispatchers.IO) { path.deleteRecursively() }
-    }
-
+class DirectStrategy : FileStrategy {
     override suspend fun deleteFiles(paths: List<File>) {
         withContext(Dispatchers.IO) {
             paths.forEach { path -> check(!path.exists() || path.delete()) { "Could not delete $path" } }
@@ -61,40 +46,14 @@ class DirectStrategy : ExtractionStrategy {
 }
 
 class ShizukuStrategy(
-    private val awaitService: suspend () -> IUnzipService
-) : ExtractionStrategy {
-
-    override suspend fun unzip(source: File, target: File) {
-        val service = awaitService()
-        val done = CompletableDeferred<Result<Unit>>()
-        val callback = object : app.bangbang.shizuku.IUnzipCallback.Stub() {
-            override fun onProgress(progress: Int, currentFile: String?) {}
-            override fun onComplete() { done.complete(Result.success(Unit)) }
-            override fun onError(message: String?) {
-                done.complete(Result.failure(IllegalStateException(message ?: "unzip failed")))
-            }
-        }
-        // A synchronous binder call: keep it off the main thread.
-        withContext(Dispatchers.IO) {
-            service.unzip(source.absolutePath, target.absolutePath, callback)
-        }
-        val result = withTimeoutOrNull(300_000L) {
-            done.await()
-        } ?: throw IllegalStateException("Shizuku unzip timed out")
-        result.getOrThrow()
-    }
-
-    override suspend fun deleteFolder(path: File) {
-        withTimeoutOrNull(60_000L) {
-            withContext(Dispatchers.IO) { awaitService().deleteFolder(path.absolutePath) }
-        } ?: throw IllegalStateException("Shizuku delete timed out")
-    }
+    private val awaitService: suspend () -> IGameFileService
+) : FileStrategy {
 
     override suspend fun deleteFiles(paths: List<File>) {
         withTimeoutOrNull(60_000L) {
             val service = awaitService()
             withContext(Dispatchers.IO) {
-                paths.forEach { path -> check(service.deleteFolder(path.absolutePath)) { "Could not delete $path" } }
+                paths.forEach { path -> check(service.deleteFile(path.absolutePath)) { "Could not delete $path" } }
             }
         } ?: throw IllegalStateException("Shizuku delete timed out")
     }
@@ -131,7 +90,7 @@ object GameEngine {
         ShizukuManager.init(context)
     }
 
-    private fun strategy(): ExtractionStrategy =
+    private fun strategy(): FileStrategy =
         if (ShizukuManager.shouldUseService) {
             ShizukuStrategy { ShizukuManager.awaitService() }
         } else {
@@ -185,18 +144,6 @@ object GameEngine {
             ?: return false
         ctx.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         return true
-    }
-
-    suspend fun unzip(source: File, target: File) {
-        GameScope.requireGame(target.absolutePath)
-        requireGameStopped()
-        strategy().unzip(source, target)
-    }
-
-    suspend fun deleteFolder(path: File) {
-        GameScope.requireGame(path.absolutePath)
-        requireGameStopped()
-        strategy().deleteFolder(path)
     }
 
     suspend fun deleteFiles(paths: List<File>) {

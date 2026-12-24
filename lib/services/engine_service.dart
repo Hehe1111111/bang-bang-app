@@ -18,9 +18,8 @@ class EngineService {
   static const _channel = MethodChannel('app.bangbang/engine');
   static const _lifecycleChannel = EventChannel('app.bangbang/lifecycle');
 
-  static Stream<String> get onResume => _lifecycleChannel
-      .receiveBroadcastStream()
-      .map((e) => e as String);
+  static Stream<String> get onResume =>
+      _lifecycleChannel.receiveBroadcastStream().map((e) => e as String);
 
   static Future<GameTarget?> findGame() async {
     final result =
@@ -57,57 +56,28 @@ class EngineService {
   static Future<DownloadResult> downloadFile(String url, String path,
       {String? blobSha, int? size}) async {
     try {
-      final result = await _channel
-          .invokeMethod<bool>('downloadFile', {
-            'url': url,
-            'path': path,
-            'blobSha': blobSha,
-            'size': size,
-          })
-          .timeout(const Duration(minutes: 5));
+      final result = await _channel.invokeMethod<bool>('downloadFile', {
+        'url': url,
+        'path': path,
+        'blobSha': blobSha,
+        'size': size,
+      }).timeout(const Duration(minutes: 5));
       if (result == true) {
         return const DownloadResult(ok: true);
       }
-      return const DownloadResult(ok: false, error: 'Native download returned false');
+      return const DownloadResult(
+          ok: false, error: 'Native download returned false');
     } on PlatformException catch (e) {
       return DownloadResult(ok: false, error: e.message);
     } catch (e) {
       return DownloadResult(ok: false, error: e.toString());
     }
-  }
-
-  static Future<DownloadResult> unzip(String source, String target) async {
-    try {
-      final result = await _channel
-          .invokeMethod<bool>(
-            'unzip',
-            {'source': source, 'target': target},
-          )
-          .timeout(const Duration(minutes: 5));
-      if (result == true) {
-        return const DownloadResult(ok: true);
-      }
-      return const DownloadResult(ok: false, error: 'Native unzip returned false');
-    } on PlatformException catch (e) {
-      return DownloadResult(ok: false, error: e.message);
-    } catch (e) {
-      return DownloadResult(ok: false, error: e.toString());
-    }
-  }
-
-  static Future<bool> deleteFolder(String path) async {
-    final result = await _channel.invokeMethod<bool>(
-      'deleteFolder',
-      {'path': path},
-    );
-    return result ?? false;
   }
 
   static Future<bool> deleteFiles(List<String> paths) async {
     if (paths.isEmpty) return true;
-    final result = await _channel
-        .invokeMethod<bool>('deleteFiles', {'paths': paths})
-        .timeout(const Duration(minutes: 2));
+    final result = await _channel.invokeMethod<bool>(
+        'deleteFiles', {'paths': paths}).timeout(const Duration(minutes: 2));
     return result ?? false;
   }
 
@@ -116,14 +86,14 @@ class EngineService {
   static Future<List<bool>> copyFiles(
       List<String> src, List<String> dst) async {
     if (src.isEmpty) return const [];
-    final result = await _channel
-        .invokeMethod<List<dynamic>>('copyFiles', {'src': src, 'dst': dst})
-        .timeout(const Duration(minutes: 3));
+    final result = await _channel.invokeMethod<List<dynamic>>('copyFiles',
+        {'src': src, 'dst': dst}).timeout(const Duration(minutes: 3));
     return (result ?? const []).map((e) => e == true).toList();
   }
 
   static Future<({List<String> files, String? patch})> stageSkin(
-      String zip, String target, {List<String>? files}) async {
+      String zip, String target,
+      {List<String>? files}) async {
     final result = await _channel.invokeMapMethod<String, dynamic>(
         'stageSkin', {'zip': zip, 'target': target, 'files': files});
     return (
@@ -134,8 +104,8 @@ class EngineService {
 
   static Future<List<String?>> fileFingerprints(List<String> paths) async {
     if (paths.isEmpty) return [];
-    final result = await _channel.invokeListMethod<String?>(
-        'fileFingerprints', {'paths': paths});
+    final result = await _channel
+        .invokeListMethod<String?>('fileFingerprints', {'paths': paths});
     if (result == null || result.length != paths.length) {
       throw StateError('Could not read game file fingerprints');
     }
@@ -143,12 +113,13 @@ class EngineService {
   }
 
   static Future<bool> patchAtlas(
-      String original, String output, List<List<dynamic>> runs) async =>
+          String original, String output, List<List<dynamic>> runs) async =>
       await _channel.invokeMethod<bool>('patchAtlas', {
         'original': original,
         'output': output,
         'runs': runs,
-      }) ?? false;
+      }) ??
+      false;
 
   static Future<List<(String, int)>> listZipEntries(String path) async {
     final result = await _channel.invokeMethod<List<dynamic>>(

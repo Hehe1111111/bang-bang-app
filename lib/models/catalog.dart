@@ -1,22 +1,8 @@
 import 'models.dart';
 
-enum CatalogSource {
-  bundled('Built in'),
-  library('Online list');
+enum CatalogSource { bundled, library }
 
-  const CatalogSource(this.label);
-  final String label;
-}
-
-enum PackageHealth {
-  good('Complete'),
-  partial('Partial'),
-  old('Older build'),
-  missing('Unavailable');
-
-  const PackageHealth(this.label);
-  final String label;
-}
+enum PackageHealth { good, partial, old, missing }
 
 /// What the library knows about one skin package.
 class PackageInfo {
@@ -25,10 +11,6 @@ class PackageInfo {
 
   /// Git blob id, used as the checksum of the downloaded file.
   final String blobSha;
-  final int fileCount;
-
-  /// 0-100, from completeness, hero match and age.
-  final int score;
 
   /// `yyyy-MM` of the newest asset inside the archive, or empty.
   final String built;
@@ -40,8 +22,6 @@ class PackageInfo {
   const PackageInfo({
     this.size = 0,
     this.blobSha = '',
-    this.fileCount = 0,
-    this.score = 0,
     this.built = '',
     this.health = PackageHealth.good,
     this.alt = const [],
@@ -50,8 +30,6 @@ class PackageInfo {
   factory PackageInfo.fromJson(Map<String, dynamic> json) => PackageInfo(
         size: json['size'] as int? ?? 0,
         blobSha: json['blob'] as String? ?? '',
-        fileCount: json['files'] as int? ?? 0,
-        score: json['score'] as int? ?? 0,
         built: json['built'] as String? ?? '',
         health: PackageHealth.values.asNameMap()[json['health']] ??
             PackageHealth.good,
@@ -59,13 +37,6 @@ class PackageInfo {
       );
 
   bool get available => health != PackageHealth.missing;
-
-  String get sizeLabel {
-    final mb = size / (1024 * 1024);
-    if (mb >= 10) return '${mb.round()} MB';
-    if (mb >= 1) return '${mb.toStringAsFixed(1)} MB';
-    return '${(size / 1024).ceil()} KB';
-  }
 }
 
 class Catalog {
@@ -104,10 +75,9 @@ class Catalog {
         }),
       cosmetics: {
         for (final c in CosmeticCategory.values)
-          if (c != CosmeticCategory.newlyAdded)
-            c: (lists[c.id] as List? ?? const [])
-                .map((e) => CosmeticItem.fromJson(e as Map<String, dynamic>))
-                .toList(),
+          c: (lists[c.id] as List? ?? const [])
+              .map((e) => CosmeticItem.fromJson(e as Map<String, dynamic>))
+              .toList(),
       },
       packages: (json['packages'] as Map<String, dynamic>).map((k, v) =>
           MapEntry(k, PackageInfo.fromJson(v as Map<String, dynamic>))),

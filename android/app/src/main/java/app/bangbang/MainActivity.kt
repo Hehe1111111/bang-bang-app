@@ -96,29 +96,6 @@ class MainActivity : FlutterActivity() {
                         .onFailure { result.error("DOWNLOAD", it.message, null) }
                 }
 
-                "unzip" -> scope.launch {
-                    val source = call.argument<String>("source") ?: ""
-                    val target = call.argument<String>("target") ?: ""
-                    if (source.isBlank() || target.isBlank()) {
-                        result.error("ARGS", "source and target are required", null)
-                        return@launch
-                    }
-                    runCatching { GameEngine.unzip(File(source), File(target)) }
-                        .onSuccess { result.success(true) }
-                        .onFailure { result.error("UNZIP", it.message, null) }
-                }
-
-                "deleteFolder" -> scope.launch {
-                    val path = call.argument<String>("path") ?: ""
-                    if (path.isBlank()) {
-                        result.error("ARGS", "path is required", null)
-                        return@launch
-                    }
-                    runCatching { GameEngine.deleteFolder(File(path)) }
-                        .onSuccess { result.success(true) }
-                        .onFailure { result.error("DELETE", it.message, null) }
-                }
-
                 "deleteFiles" -> scope.launch {
                     val paths = call.argument<List<String>>("paths") ?: emptyList()
                     if (paths.isEmpty()) {

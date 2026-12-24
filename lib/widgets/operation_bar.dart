@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -15,26 +13,20 @@ class OperationHost extends StatelessWidget {
   final Widget child;
   final bool safeBottom;
 
-  const OperationHost({super.key, required this.child, this.safeBottom = false});
+  const OperationHost(
+      {super.key, required this.child, this.safeBottom = false});
 
   @override
-  Widget build(BuildContext context) {
-    final inset = safeBottom ? MediaQuery.viewPaddingOf(context).bottom : 0.0;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 200);
-    return Column(
-      children: [
-        Expanded(child: child),
-        AnimatedSize(
-          duration: duration,
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: OperationBar(bottomInset: inset),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Column(
+        children: [
+          Expanded(child: child),
+          SmoothSize(
+            child: OperationBar(
+                bottomInset:
+                    safeBottom ? MediaQuery.viewPaddingOf(context).bottom : 0),
+          ),
+        ],
+      );
 }
 
 class OperationBar extends StatefulWidget {
@@ -51,152 +43,178 @@ class _OperationBarState extends State<OperationBar> {
   bool _expanded = false;
   bool _wasRunning = false;
 
+  void _dismiss() {
+    _expanded = false;
+    context.read<AppState>().dismissOperation();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final (op, canOpenGame) = context.select((AppState s) =>
-        (s.operation, s.canOpenGame));
-    final failed = op.message.startsWith('Failed');
-    final cancelled = op.message.startsWith('Cancelled');
-    if (_wasRunning && !op.running) {
-      final ok = !failed && !cancelled;
-      WidgetsBinding.instance.addPostFrameCallback((_) =>
-          buzz(ok ? HapticFeedback.heavyImpact : HapticFeedback.mediumImpact));
+    final (op, canOpenGame) =
+        context.select((AppState s) => (s.operation, s.canOpenGame));
+    final done = op.outcome == OpOutcome.done;
+    // The page below this one has a bar too: only the visible one may buzz.
+    if (_wasRunning &&
+        !op.running &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      buzz(done ? HapticFeedback.heavyImpact : HapticFeedback.mediumImpact);
     }
+    if (!_wasRunning && op.running) _expanded = false;
     _wasRunning = op.running;
-    if (!op.running && op.message.isEmpty) return const SizedBox.shrink();
-
-    final state = context.read<AppState>();
-    final text = context.text;
-    final finished = !op.running;
-    final showOpen =
-        finished && !failed && !cancelled && canOpenGame;
-
-    final details = <String>[
-      if (op.total > 1)
-        'Item ${math.min(op.done + 1, op.total)} of ${op.total}',
-      if (op.stepLabel.isNotEmpty) op.stepLabel,
-      if (op.stepTotal > 0) 'Step ${op.step} of ${op.stepTotal}',
-    ].join(' · ');
-
-    final Widget leading;
-    if (op.running) {
-      leading = const SizedBox(
-        width: 20,
-        height: 20,
-        child: CircularProgressIndicator(strokeWidth: 2.5, color: kAccent),
-      );
-    } else if (failed) {
-      leading = const Icon(Icons.error_outline_rounded, color: Color(0xFFFF8A7A));
-    } else if (cancelled) {
-      leading = const Icon(Icons.block_rounded, color: kPaper);
-    } else {
-      leading = const Icon(Icons.check_circle_outline_rounded, color: kPaper);
+    if (!op.running && op.outcome == null) {
+      return const SizedBox(width: double.infinity);
     }
 
+    final failed = op.outcome == OpOutcome.failed;
+    final (IconData, Color)? mark = switch (op.outcome) {
+      null => null,
+      OpOutcome.done => (Icons.check_circle_outline_rounded, kPaper),
+      OpOutcome.failed => (Icons.error_outline_rounded, kErrorOnPanel),
+      OpOutcome.cancelled => (Icons.block_rounded, kPaper),
+    };
     final stripe = op.running
         ? kAccent
         : failed
-            ? const Color(0xFFFF8A7A)
+            ? kErrorOnPanel
             : kPaper;
-    final fraction = op.total <= 0 && op.stepTotal <= 0
-        ? null
-        : op.overallFraction;
-    final smooth = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 250);
+    final details = [
+      if (op.total > 1) '${op.done + 1} of ${op.total}',
+      if (op.detail.isNotEmpty) op.detail,
+    ].join(' · ');
 
-    return Semantics(
+    final openGame = PanelButton(
+        label: 'Open game', onPressed: context.read<AppState>().openGame);
+
+    final bar = Semantics(
       liveRegion: true,
       child: Material(
         color: context.panel,
-        elevation: 0,
         child: InkWell(
           onTap: () => setState(() => _expanded = !_expanded),
-          child: Container(
+          child: AnimatedContainer(
+            duration: context.motion(200),
             decoration: BoxDecoration(
               border: Border(left: BorderSide(color: stripe, width: 4)),
             ),
             padding: EdgeInsets.fromLTRB(
-                12, 12, finished ? 4 : 16, 12 + widget.bottomInset),
-            child: Row(
-              children: [
-                leading,
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        op.message.isEmpty ? 'Working' : op.message,
-                        // A second line says what could not be put back.
-                        maxLines: _expanded
-                            ? null
-                            : op.message.contains('\n')
-                                ? 3
-                                : 1,
-                        overflow: _expanded
-                            ? TextOverflow.visible
-                            : TextOverflow.ellipsis,
-                        style: text.bodyMedium
-                            ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: context.onPanel),
-                      ),
-                      if (op.running && details.isNotEmpty)
-                        Text(
-                          details,
-                          maxLines: _expanded ? null : 1,
-                          overflow: _expanded
-                              ? TextOverflow.visible
-                              : TextOverflow.ellipsis,
-                          style: text.bodySmall
-                              ?.copyWith(color: context.onPanelMuted),
-                        ),
-                      if (showOpen) ...[
-                        const SizedBox(height: 8),
-                        PanelButton(
-                          label: 'Open game',
-                          onPressed: () => state.openGame(),
-                        ),
-                      ],
-                      if (op.running) ...[
-                        const SizedBox(height: 8),
-                        if (fraction == null)
-                          const LinearProgressIndicator(
-                            color: kAccent,
-                            backgroundColor: Color(0xFF3A362D),
-                          )
-                        else
-                          TweenAnimationBuilder<double>(
-                            tween: Tween<double>(end: fraction),
-                            duration: smooth,
-                            curve: Curves.easeOutCubic,
-                            builder: (context, v, _) => LinearProgressIndicator(
-                              value: v,
-                              color: kAccent,
-                              backgroundColor: const Color(0xFF3A362D),
+                12, 8, op.running ? 16 : 4, 8 + widget.bottomInset),
+            child: LayoutBuilder(builder: (context, c) {
+              // Text and button share a row while they fit.
+              final oneRow = c.maxWidth >= 320 &&
+                  MediaQuery.textScalerOf(context).scale(10) <= 11.5;
+              return Row(
+                children: [
+                  SizedBox.square(
+                    dimension: 24,
+                    child: PopSwitcher(
+                      child: mark == null
+                          ? const Padding(
+                              key: ValueKey('running'),
+                              padding: EdgeInsets.all(2),
+                              child: SizedBox.square(
+                                dimension: 20,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2.5, color: kAccent),
+                              ),
+                            )
+                          : Icon(mark.$1,
+                              key: ValueKey(mark.$1), color: mark.$2),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: FadeOnChange(
+                        value: op.running,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              op.message,
+                              // Later lines say what could not be done.
+                              maxLines: _expanded
+                                  ? null
+                                  : op.running
+                                      ? 1
+                                      : op.message.contains('\n')
+                                          ? 3
+                                          : 2,
+                              overflow:
+                                  _expanded ? null : TextOverflow.ellipsis,
+                              style: context.text.bodyMedium?.copyWith(
+                                  height: 1.3,
+                                  fontWeight: FontWeight.w700,
+                                  color: context.onPanel),
                             ),
-                          ),
-                      ],
-                    ],
+                            if (op.running && details.isNotEmpty)
+                              Text(
+                                details,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.text.bodySmall
+                                    ?.copyWith(color: context.onPanelMuted),
+                              ),
+                            if (op.running) ...[
+                              const SizedBox(height: 6),
+                              _Line(value: op.fraction),
+                            ],
+                            if (done && canOpenGame && !oneRow)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: openGame,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                if (finished)
-                  IconButton(
-                    tooltip: 'Dismiss',
-                    style: IconButton.styleFrom(foregroundColor: kPaper),
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () {
-                      setState(() => _expanded = false);
-                      context.read<AppState>().dismissOperation();
-                    },
-                  ),
-              ],
-            ),
+                  if (done && canOpenGame && oneRow)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 12),
+                      child: openGame,
+                    ),
+                  if (!op.running)
+                    IconButton(
+                      tooltip: 'Dismiss',
+                      style: IconButton.styleFrom(foregroundColor: kPaper),
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: _dismiss,
+                    ),
+                ],
+              );
+            }),
           ),
         ),
       ),
     );
+
+    return Dismissible(
+      key: const ValueKey('operation'),
+      direction:
+          op.running ? DismissDirection.none : DismissDirection.horizontal,
+      resizeDuration: null,
+      onDismissed: (_) => _dismiss(),
+      child: bar,
+    );
   }
+}
+
+class _Line extends StatelessWidget {
+  final double? value;
+
+  const _Line({required this.value});
+
+  @override
+  Widget build(BuildContext context) => value == null
+      ? const LinearProgressIndicator(color: kAccent, backgroundColor: kTrack)
+      : TweenAnimationBuilder<double>(
+          tween: Tween(end: value),
+          duration: context.motion(300),
+          curve: Curves.easeOutCubic,
+          builder: (context, v, _) => LinearProgressIndicator(
+              value: v, color: kAccent, backgroundColor: kTrack),
+        );
 }

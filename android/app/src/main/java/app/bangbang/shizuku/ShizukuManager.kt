@@ -62,8 +62,8 @@ object ShizukuManager {
     private var connection: ServiceConnection? = null
     private var registeredConnection: ServiceConnection? = null
     private var deathRecipient: IBinder.DeathRecipient? = null
-    private var pending = CompletableDeferred<IUnzipService>()
-    @Volatile private var service: IUnzipService? = null
+    private var pending = CompletableDeferred<IGameFileService>()
+    @Volatile private var service: IGameFileService? = null
 
     private val isBound: Boolean get() = service?.asBinder()?.isBinderAlive == true
     val shouldUseService: Boolean get() = readyServer() != null && runCatching {
@@ -288,7 +288,7 @@ object ShizukuManager {
                     }
                     binder.linkToDeath(death, 0)
                     deathRecipient = death
-                    val bound = IUnzipService.Stub.asInterface(binder)
+                    val bound = IGameFileService.Stub.asInterface(binder)
                     service = bound
                     pending.complete(bound)
                     set(State.BOUND, "Connected")
@@ -319,7 +319,7 @@ object ShizukuManager {
         refresh()
     }
 
-    private suspend fun verify(bound: IUnzipService) {
+    private suspend fun verify(bound: IGameFileService) {
         val detail = withContext(Dispatchers.IO) {
             runCatching {
                 val dir = GameEngine.findGame()?.assetsDir
@@ -337,7 +337,7 @@ object ShizukuManager {
         }
     }
 
-    suspend fun awaitService(): IUnzipService = withContext(Dispatchers.Main.immediate) {
+    suspend fun awaitService(): IGameFileService = withContext(Dispatchers.Main.immediate) {
         refresh()
         service?.takeIf { it.asBinder().isBinderAlive }?.let { return@withContext it }
         check(state == State.CONNECTING) { detail }

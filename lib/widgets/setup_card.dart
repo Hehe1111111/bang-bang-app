@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import 'common.dart';
 
 class SetupStep {
   final IconData icon;
@@ -107,19 +108,25 @@ class SetupCard extends StatelessWidget {
     final cs = context.colors;
     final button = step.onAction == null
         ? const SizedBox.shrink()
-        : FilledButton(
-            onPressed: step.onAction,
-            child: Text(step.actionLabel),
+        : PressScale(
+            child: FilledButton(
+              onPressed: step.onAction,
+              child: Text(step.actionLabel),
+            ),
           );
     final texts = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(step.title, style: context.text.titleSmall),
-        const SizedBox(height: 2),
-        Text(
-          step.message,
-          style: context.text.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-        ),
+        if (step.message.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              step.message,
+              style:
+                  context.text.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ),
       ],
     );
     return Container(
@@ -185,14 +192,14 @@ class SetupBanner extends StatelessWidget {
           s.shizukuDetail
         ));
     final step = nextSetupStep(state);
-    if (step == null) {
-      final detail = state.shizukuDetail;
-      if (!detail.contains('If game writes fail')) {
-        return const SizedBox.shrink();
-      }
-      return Padding(padding: padding, child: Text(detail));
-    }
-    return Padding(padding: padding, child: SetupCard(step: step));
+    final detail = state.shizukuDetail;
+    return SmoothSize(
+      child: step != null
+          ? Padding(padding: padding, child: SetupCard(step: step))
+          : detail.contains('If game writes fail')
+              ? Padding(padding: padding, child: Text(detail))
+              : const SizedBox(width: double.infinity),
+    );
   }
 }
 
@@ -208,19 +215,21 @@ class UpdateBanner extends StatelessWidget {
     final count = context.select((AppState s) => s.outdatedSkins.length);
     final running = context.select((AppState s) => s.operation.running);
     if (count == 0 || !context.select((AppState s) => s.isReady)) {
-      return const SizedBox.shrink();
+      return const SmoothSize(child: SizedBox(width: double.infinity));
     }
-    return Padding(
-      padding: padding,
-      child: SetupCard(
-        step: SetupStep(
-          icon: Icons.update_rounded,
-          title: count == 1
-              ? '1 installed skin was fixed'
-              : '$count installed skins were fixed',
-          message: 'Update to put the fixed files in the game.',
-          actionLabel: count == 1 ? 'Update' : 'Update all',
-          onAction: running ? null : state.updateInstalledSkins,
+    return SmoothSize(
+      child: Padding(
+        padding: padding,
+        child: SetupCard(
+          step: SetupStep(
+            icon: Icons.update_rounded,
+            title: count == 1
+                ? '1 installed skin was fixed'
+                : '$count installed skins were fixed',
+            message: 'Update to put the fixed files in the game.',
+            actionLabel: count == 1 ? 'Update' : 'Update all',
+            onAction: running ? null : state.updateInstalledSkins,
+          ),
         ),
       ),
     );

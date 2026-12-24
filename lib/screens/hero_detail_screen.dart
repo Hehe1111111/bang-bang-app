@@ -17,11 +17,15 @@ import '../widgets/setup_card.dart';
 class HeroDetailScreen extends StatefulWidget {
   final HeroEntry hero;
 
-  /// Shared element tag of the tile this page opened from.
-  final Object heroTag;
+  /// Shared element tag of the tile this page opened from, when that tile
+  /// showed the same art.
+  final Object? heroTag;
+
+  /// Name of the look this page was opened for. It is listed first.
+  final String? focus;
 
   const HeroDetailScreen(
-      {super.key, required this.hero, required this.heroTag});
+      {super.key, required this.hero, this.heroTag, this.focus});
 
   @override
   State<HeroDetailScreen> createState() => _HeroDetailScreenState();
@@ -30,7 +34,24 @@ class HeroDetailScreen extends StatefulWidget {
 class _HeroDetailScreenState extends State<HeroDetailScreen> {
   static const _barHeight = 64.0;
 
-  int _tab = 0;
+  late final _looks = widget.hero.looks;
+  late final _kinds = [
+    for (final kind in LookKind.values)
+      if (kind == LookKind.skin || _looks.any((look) => look.kind == kind)) kind
+  ];
+
+  /// First in its list: what was asked for, else what the hero wears. Decided
+  /// once, so installing never moves the rows.
+  late final String? _first = widget.focus ??
+      context.read<AppState>().activeSkins[widget.hero.heroInfo.id];
+  late int _tab = _startTab();
+
+  int _startTab() {
+    for (final look in _looks) {
+      if (look.name == widget.focus) return _kinds.indexOf(look.kind);
+    }
+    return 0;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,101 +69,112 @@ class _HeroDetailScreenState extends State<HeroDetailScreen> {
     ].where((e) => e.isNotEmpty).toList();
     final cs = context.colors;
 
-    final Widget body;
-    switch (_tab) {
-      case 0:
-        body = _SkinsTab(hero: hero);
-      case 1:
-        body = _CustomTab(hero: hero);
-      case 2:
-        body = _TransformsTab(hero: hero);
-      default:
-        body = _AboutTab(hero: hero);
-    }
-
     return Scaffold(
       body: OperationHost(
         safeBottom: true,
-        child: CustomScrollView(
-          slivers: [
-            SliverAppBar(
-              pinned: true,
-              automaticallyImplyLeading: false,
-              toolbarHeight: _barHeight,
-              expandedHeight: expanded,
-              backgroundColor: kInk,
-              surfaceTintColor: Colors.transparent,
-              elevation: 0,
-              scrolledUnderElevation: 0,
-              // The top is always dark (scrim or ink bar): light icons.
-              systemOverlayStyle: const SystemUiOverlayStyle(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness: Brightness.light,
-                statusBarBrightness: Brightness.dark,
-              ),
-              leadingWidth: 64,
-              leading: Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 16),
-                  child: IconButton(
-                    tooltip: 'Back',
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    style: IconButton.styleFrom(
-                      fixedSize: const Size(48, 48),
-                      backgroundColor: kInk,
-                      foregroundColor: kPaper,
+        child: FlickTabs(
+          count: _kinds.length + 1,
+          selected: _tab,
+          onSelected: (i) => setState(() => _tab = i),
+          child: CustomScrollView(
+            // Pulling down stretches the art.
+            physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics()),
+            slivers: [
+              SliverAppBar(
+                pinned: true,
+                stretch: true,
+                automaticallyImplyLeading: false,
+                toolbarHeight: _barHeight,
+                expandedHeight: expanded,
+                backgroundColor: kInk,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                // The top is always dark (scrim or ink bar): light icons.
+                systemOverlayStyle: const SystemUiOverlayStyle(
+                  statusBarColor: Colors.transparent,
+                  statusBarIconBrightness: Brightness.light,
+                  statusBarBrightness: Brightness.dark,
+                ),
+                leadingWidth: 64,
+                leading: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 16),
+                    child: IconButton(
+                      tooltip: 'Back',
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      style: IconButton.styleFrom(
+                        fixedSize: const Size(48, 48),
+                        backgroundColor: kInk,
+                        foregroundColor: kPaper,
+                      ),
+                      icon: const Icon(Icons.arrow_back_rounded),
                     ),
-                    icon: const Icon(Icons.arrow_back_rounded),
+                  ),
+                ),
+                flexibleSpace: _DetailHeader(
+                  hero: hero,
+                  heroTag: widget.heroTag,
+                  top: top,
+                  expanded: expanded,
+                  barHeight: _barHeight,
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: 16,
+                        runSpacing: 4,
+                        children: [
+                          for (final m in meta)
+                            Text(
+                              m,
+                              style: context.text.bodyMedium?.copyWith(
+                                color: cs.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SetupBanner(padding: EdgeInsets.only(top: 12)),
+                    ],
                   ),
                 ),
               ),
-              flexibleSpace: _DetailHeader(
-                hero: hero,
-                heroTag: widget.heroTag,
-                top: top,
-                expanded: expanded,
-                barHeight: _barHeight,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Wrap(
-                      spacing: 16,
-                      runSpacing: 4,
-                      children: [
-                        for (final m in meta)
-                          Text(
-                            m,
-                            style: context.text.bodyMedium?.copyWith(
-                              color: cs.onSurface,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SetupBanner(padding: EdgeInsets.only(top: 12)),
-                  ],
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 8),
+                  child: UnderlineTabs(
+                    labels: [for (final kind in _kinds) kind.label, 'About'],
+                    selected: _tab,
+                    onSelected: (i) => setState(() => _tab = i),
+                  ),
                 ),
               ),
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8, bottom: 8),
-                child: UnderlineTabs(
-                  labels: const ['Skins', 'Custom', 'Transforms', 'About'],
-                  selected: _tab,
-                  onSelected: (i) => setState(() => _tab = i),
-                ),
+              FadeOnChange(
+                sliver: true,
+                value: _tab,
+                index: _tab,
+                child: _tab < _kinds.length
+                    ? _LooksTab(
+                        hero: hero,
+                        looks: [
+                          for (final look in _looks)
+                            if (look.kind == _kinds[_tab]) look
+                        ],
+                        first: _first,
+                      )
+                    : _AboutTab(hero: hero),
               ),
-            ),
-            body,
-            SliverToBoxAdapter(child: SizedBox(height: bottom)),
-          ],
+              SliverToBoxAdapter(child: SizedBox(height: bottom)),
+            ],
+          ),
         ),
       ),
     );
@@ -153,7 +185,7 @@ class _HeroDetailScreenState extends State<HeroDetailScreen> {
 /// hero name. The back button lives in the app bar itself.
 class _DetailHeader extends StatelessWidget {
   final HeroEntry hero;
-  final Object heroTag;
+  final Object? heroTag;
   final double top;
   final double expanded;
   final double barHeight;
@@ -195,9 +227,9 @@ class _DetailHeader extends StatelessWidget {
           decodeHeight: maxExtent,
           previewHeight: kTileDecodeHeight,
         );
-        if (animate) {
+        if (heroTag case final tag? when animate) {
           image = Hero(
-            tag: heroTag,
+            tag: tag,
             // Tile-sized decode in flight, so the image never reloads.
             flightShuttleBuilder: (_, __, ___, ____, _____) => AppImage(
               url: url,
@@ -288,34 +320,16 @@ class _DetailHeader extends StatelessWidget {
   }
 }
 
-String _skinLink(HeroEntry hero, Skin skin) {
-  for (final d in hero.defaultSkins) {
-    if (d.skinInfo == skin.id) return d.sc;
-  }
-  for (final group in hero.skinToSkin) {
-    for (final s in group) {
-      if (s.skinInfo == skin.id) return s.sc;
-    }
-  }
-  return '';
-}
-
-Skin? _skinForId(HeroEntry hero, int? id) {
-  if (id == null) return null;
-  for (final s in hero.skins) {
-    if (s.id == id) return s;
-  }
-  return null;
-}
-
-class _SkinsTab extends StatelessWidget {
+class _LooksTab extends StatelessWidget {
   final HeroEntry hero;
+  final List<HeroLook> looks;
+  final String? first;
 
-  const _SkinsTab({required this.hero});
+  const _LooksTab({required this.hero, required this.looks, this.first});
 
   @override
   Widget build(BuildContext context) {
-    if (hero.skins.isEmpty) {
+    if (looks.isEmpty) {
       return const SliverToBoxAdapter(
         child: Padding(
           padding: EdgeInsets.only(top: 48),
@@ -326,298 +340,71 @@ class _SkinsTab extends StatelessWidget {
         ),
       );
     }
-    // Skins without a package go last.
-    final skins = [
-      for (final s in hero.skins)
-        if (_skinLink(hero, s).isNotEmpty) s,
-      for (final s in hero.skins)
-        if (_skinLink(hero, s).isEmpty) s,
+    // Looks without a package go last.
+    int order(HeroLook look) =>
+        look.name == first ? 0 : (look.sc.isNotEmpty ? 1 : 2);
+    final sorted = [
+      for (var i = 0; i < 3; i++) ...looks.where((look) => order(look) == i)
     ];
     return sliverCentered(
       SliverList.separated(
-        itemCount: skins.length,
+        itemCount: sorted.length,
         separatorBuilder: (_, __) => const SizedBox(height: 4),
-        itemBuilder: (context, i) => _SkinTile(hero: hero, skin: skins[i]),
-      ),
-    );
-  }
-}
-
-class _SkinTile extends StatelessWidget {
-  final HeroEntry hero;
-  final Skin skin;
-
-  const _SkinTile({required this.hero, required this.skin});
-
-  @override
-  Widget build(BuildContext context) {
-    final state = context.read<AppState>();
-    final id = hero.heroInfo.id;
-    final sc = _skinLink(hero, skin);
-    final active =
-        context.select((AppState s) => s.isActiveSkin(id, skin.name));
-    final outdated =
-        context.select((AppState s) => s.isOutdatedSkin(id, skin.name));
-    final operation =
-        context.select((AppState s) => s.skinOperation(id, skin.name));
-    final saved = context.select((AppState s) => s.isFavorite(id, skin.name));
-    final pkg = context.select((AppState s) => s.packageFor(sc));
-    final meta = packageMeta(pkg, sc);
-
-    return ArtworkCard(
-      title: skin.name,
-      subtitle: skin.type,
-      imageUrl: skin.image,
-      meta: meta.text,
-      metaWarn: meta.warn,
-      warning: meta.note,
-      active: active,
-      outdated: outdated,
-      unavailable: sc.isEmpty || (pkg != null && !pkg.available),
-      quiet: sc.isEmpty,
-      busy: operation.progress != null,
-      progress: operation.progress?.overallFraction,
-      progressLabel: operation.progress?.stepLabel ?? '',
-      enabled: !operation.running,
-      favorite: saved,
-      onFavorite: () {
-        if (state.isFavorite(id, skin.name)) {
-          state.removeFavorite(id, skin.name);
-        } else {
-          state.addFavorite(hero, skin.name, skin.image, sc);
-        }
-      },
-      onAction: () => state.injectSkin(hero, skin.name, skin.image, sc),
-      onRestore: () => state.restoreSkin(id, skin.name),
-    );
-  }
-}
-
-class _CustomTab extends StatelessWidget {
-  final HeroEntry hero;
-
-  const _CustomTab({required this.hero});
-
-  @override
-  Widget build(BuildContext context) {
-    if (hero.customSkins.isEmpty) {
-      return const SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.only(top: 48),
-          child: EmptyState(
-            icon: Icons.auto_awesome_outlined,
-            title: 'No custom skins yet',
-            message: 'Community-made looks for this hero will appear here.',
-          ),
+        itemBuilder: (context, i) => _LookCard(
+          key: ValueKey(sorted[i].name),
+          hero: hero,
+          look: sorted[i],
         ),
-      );
-    }
-    return sliverCentered(
-      SliverList.separated(
-        itemCount: hero.customSkins.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 4),
-        itemBuilder: (context, i) =>
-            _CustomTile(hero: hero, custom: hero.customSkins[i]),
       ),
     );
   }
 }
 
-class _CustomTile extends StatelessWidget {
+class _LookCard extends StatelessWidget {
   final HeroEntry hero;
-  final CustomSkin custom;
+  final HeroLook look;
 
-  const _CustomTile({required this.hero, required this.custom});
+  const _LookCard({super.key, required this.hero, required this.look});
 
   @override
   Widget build(BuildContext context) {
     final state = context.read<AppState>();
     final id = hero.heroInfo.id;
-    final sc = custom.sc;
-    final active =
-        context.select((AppState s) => s.isActiveSkin(id, custom.name));
-    final outdated =
-        context.select((AppState s) => s.isOutdatedSkin(id, custom.name));
-    final operation =
-        context.select((AppState s) => s.skinOperation(id, custom.name));
-    final saved = context.select((AppState s) => s.isFavorite(id, custom.name));
-    final pkg = context.select((AppState s) => s.packageFor(sc));
-    final meta = packageMeta(pkg, sc);
-
-    return ArtworkCard(
-      title: custom.name,
-      subtitle: custom.author.isEmpty
-          ? 'Custom skin'
-          : 'Custom skin · ${custom.author}',
-      description: custom.note,
-      imageUrl: custom.image,
-      meta: meta.text,
-      metaWarn: meta.warn,
-      warning: meta.note,
-      active: active,
-      outdated: outdated,
-      unavailable: sc.isEmpty || (pkg != null && !pkg.available),
-      quiet: sc.isEmpty,
-      busy: operation.progress != null,
-      progress: operation.progress?.overallFraction,
-      progressLabel: operation.progress?.stepLabel ?? '',
-      enabled: !operation.running,
-      favorite: saved,
-      onFavorite: () {
-        if (state.isFavorite(id, custom.name)) {
-          state.removeFavorite(id, custom.name);
-        } else {
-          state.addFavorite(hero, custom.name, custom.image, sc);
-        }
-      },
-      onAction: () => state.injectSkin(hero, custom.name, custom.image, sc),
-      onRestore: () => state.restoreSkin(id, custom.name),
-    );
-  }
-}
-
-class _TransformsTab extends StatelessWidget {
-  final HeroEntry hero;
-
-  const _TransformsTab({required this.hero});
-
-  @override
-  Widget build(BuildContext context) {
-    final forms = hero.transforms;
-    final groups = hero.skinToSkin.where((g) => g.isNotEmpty).toList();
-    if (forms.isEmpty && groups.isEmpty) {
-      return const SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.only(top: 48),
-          child: EmptyState(
-            icon: Icons.swap_horiz_rounded,
-            title: 'No transforms',
-            message: 'Transformed looks for this hero will appear here.',
-          ),
-        ),
-      );
-    }
-    return sliverCentered(
-      SliverList.separated(
-        itemCount: forms.length + groups.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 4),
-        itemBuilder: (context, i) {
-          if (i < forms.length) {
-            return _FormTile(hero: hero, form: forms[i]);
-          }
-          final group = groups[i - forms.length];
-          return _TransformTile(
-            hero: hero,
-            from: _skinForId(hero, group.first.skinInfo),
-            to: _skinForId(hero, group.last.skinInfo),
-            sc: group.last.sc,
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// A transformed form: installed and restored like a normal skin, so a hero
-/// has one active look across the Skins and Transforms tabs.
-class _FormTile extends StatelessWidget {
-  final HeroEntry hero;
-  final TransformSkin form;
-
-  const _FormTile({required this.hero, required this.form});
-
-  @override
-  Widget build(BuildContext context) {
-    final state = context.read<AppState>();
-    final id = hero.heroInfo.id;
-    final label = form.label;
-    final sc = form.sc;
-    final active = context.select((AppState s) => s.isActiveSkin(id, label));
-    final outdated =
-        context.select((AppState s) => s.isOutdatedSkin(id, label));
-    final operation =
-        context.select((AppState s) => s.skinOperation(id, label));
-    final saved = context.select((AppState s) => s.isFavorite(id, label));
-    final pkg = context.select((AppState s) => s.packageFor(sc));
-    final meta = packageMeta(pkg, sc);
-
-    return ArtworkCard(
-      title: form.name,
-      subtitle: form.stage.isEmpty ? 'Transformed' : form.stage,
-      imageUrl: form.image,
-      meta: meta.text,
-      metaWarn: meta.warn,
-      warning: meta.note,
-      active: active,
-      outdated: outdated,
-      unavailable: sc.isEmpty || (pkg != null && !pkg.available),
-      quiet: sc.isEmpty,
-      busy: operation.progress != null,
-      progress: operation.progress?.overallFraction,
-      progressLabel: operation.progress?.stepLabel ?? '',
-      enabled: !operation.running,
-      favorite: saved,
-      onFavorite: () {
-        if (state.isFavorite(id, label)) {
-          state.removeFavorite(id, label);
-        } else {
-          state.addFavorite(hero, label, form.image, sc);
-        }
-      },
-      onAction: () => state.injectSkin(hero, label, form.image, sc),
-      onRestore: () => state.restoreSkin(id, label),
-    );
-  }
-}
-
-class _TransformTile extends StatelessWidget {
-  final HeroEntry hero;
-  final Skin? from;
-  final Skin? to;
-  final String sc;
-
-  const _TransformTile({
-    required this.hero,
-    required this.from,
-    required this.to,
-    required this.sc,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final state = context.read<AppState>();
-    final label = '${from?.name ?? '?'} → ${to?.name ?? '?'}';
-    final active =
-        context.select((AppState s) => s.isActiveSkin(hero.heroInfo.id, label));
-    final outdated = context
-        .select((AppState s) => s.isOutdatedSkin(hero.heroInfo.id, label));
+    final name = look.name;
+    final active = context.select((AppState s) => s.isActiveSkin(id, name));
+    final outdated = context.select((AppState s) => s.isOutdatedSkin(id, name));
     final operation = context
-        .select((AppState s) => s.skinOperation(hero.heroInfo.id, label));
-    final pkg = context.select((AppState s) => s.packageFor(sc));
-    final meta = packageMeta(pkg, sc);
-    final f = from;
-    final t = to;
-    final usable = f != null && t != null && sc.isNotEmpty;
+        .select((AppState s) => s.operationFor(AppState.skinKey(id, name)));
+    final saved = context.select((AppState s) => s.isFavorite(id, name));
+    final pkg = context.select((AppState s) => s.packageFor(look.sc));
+    final meta = packageMeta(pkg, look.sc);
+    final item = Favorite(
+      heroName: hero.heroInfo.name,
+      heroId: id,
+      skinName: name,
+      skinImage: look.image,
+      skinSc: look.sc,
+    );
 
     return ArtworkCard(
-      title: t?.name ?? 'Unknown skin',
-      subtitle: 'From ${f?.name ?? 'unknown skin'}',
-      imageUrl: t?.image ?? '',
+      title: look.title,
+      subtitle: look.type,
+      description: look.note,
+      imageUrl: look.image,
       meta: meta.text,
-      metaWarn: meta.warn,
       warning: meta.note,
-      actionLabel: 'Transform',
       active: active,
       outdated: outdated,
-      onRestore: () => state.restoreSkin(hero.heroInfo.id, label),
-      unavailable: !usable || (pkg != null && !pkg.available),
-      busy: operation.progress != null,
-      progress: operation.progress?.overallFraction,
-      progressLabel: operation.progress?.stepLabel ?? '',
+      unavailable: look.sc.isEmpty || (pkg != null && !pkg.available),
+      quiet: look.sc.isEmpty,
       enabled: !operation.running,
-      onAction: (f != null && t != null && sc.isNotEmpty)
-          ? () => state.injectSkinToSkin(hero, f.name, t.name, sc)
-          : null,
+      progress: operation.progress,
+      finished: operation.finished,
+      favorite: saved,
+      onFavorite: () =>
+          saved ? state.removeFavorite(item) : state.addFavorite(item),
+      onAction: () => state.injectSkin(item),
+      onRestore: () => state.restoreSkin(id, name),
     );
   }
 }

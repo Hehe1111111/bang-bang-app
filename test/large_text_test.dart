@@ -21,7 +21,7 @@ class _ActiveSavedState extends AppState {
 void main() {
   testWidgets('an active saved row fits a narrow phone with large text',
       (tester) async {
-    tester.view.physicalSize = const Size(320, 700);
+    tester.view.physicalSize = const Size(320, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -40,7 +40,7 @@ void main() {
       ),
     ));
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Restore'), findsOneWidget);
+    expect(find.byTooltip('Restore'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

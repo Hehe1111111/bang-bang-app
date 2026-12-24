@@ -21,11 +21,7 @@ void main() {
     expect(catalog.heroes.length, greaterThan(120));
     expect(catalog.packages.length, greaterThan(1400));
     for (final c in CosmeticCategory.values) {
-      if (c == CosmeticCategory.newlyAdded) {
-        expect(catalog.cosmetics[c], isNull);
-      } else {
-        expect(catalog.cosmetics[c], isNotEmpty, reason: c.label);
-      }
+      expect(catalog.cosmetics[c], isNotEmpty, reason: c.label);
     }
   });
 
@@ -101,7 +97,12 @@ void main() {
     }
     final parsed = HeroEntry.fromJson({
       'transforms': [
-        {'name': 'Codename - Storm', 'stage': 'Final form', 'base': 3, 'sc': 'x'}
+        {
+          'name': 'Codename - Storm',
+          'stage': 'Final form',
+          'base': 3,
+          'sc': 'x'
+        }
       ],
     }).transforms.single;
     expect(parsed.label, 'Codename - Storm · Final form');
@@ -137,8 +138,7 @@ void main() {
     final links = <String>[
       for (final h in catalog.heroes) ...[
         for (final d in h.defaultSkins) d.sc,
-        for (final g in h.skinToSkin)
-          for (final s in g) s.sc,
+        for (final c in h.customSkins) c.sc,
         for (final f in h.transforms) f.sc,
       ],
       for (final l in catalog.cosmetics.values)
@@ -216,7 +216,8 @@ void main() {
     expect((await CatalogApi.load()).generated, newer);
   });
 
-  test('a stale default CDN response cannot overwrite the bundled v2', () async {
+  test('a stale default CDN response cannot overwrite the bundled v2',
+      () async {
     final directory = await mockCache();
     final cache = File('${directory.path}/catalog-v2.json.gz');
     final older = catalog.generated.subtract(const Duration(days: 2));
@@ -271,8 +272,8 @@ void main() {
           ? http.Response('', status)
           : http.Response.bytes(bundled, 200);
     });
-    Future<Catalog> sync() => http.runWithClient(
-        () => CatalogApi.sync(null, source), () => mock);
+    Future<Catalog> sync() =>
+        http.runWithClient(() => CatalogApi.sync(null, source), () => mock);
 
     await expectLater(sync(), throwsA(contains('503')));
     expect(requests, everyElement(endsWith('catalog-v2.json.gz')));

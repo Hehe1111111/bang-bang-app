@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../api/catalog_api.dart';
@@ -6,8 +7,9 @@ import '../services/engine_service.dart';
 import '../state/app_state.dart';
 import '../state/theme_controller.dart';
 import '../theme/app_theme.dart';
+import '../util/format.dart';
+import '../widgets/browse_page.dart';
 import '../widgets/common.dart';
-import '../widgets/poster.dart';
 import '../widgets/setup_card.dart';
 import 'restore_screen.dart';
 
@@ -56,9 +58,9 @@ class SettingsScreen extends StatelessWidget {
     return SafeArea(
       bottom: false,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+        padding: const EdgeInsets.only(bottom: 16),
         children: [
-          const FitDisplayText('Settings', maxSize: 74, minSize: 36),
+          const PageTitle('Settings'),
           _Group(
             title: 'Setup status',
             children: [
@@ -83,6 +85,7 @@ class SettingsScreen extends StatelessWidget {
                 actionLabel: shizuku?.label,
                 onAction: () => shizuku?.run(),
               ),
+              if (!state.shizukuReady) const _ShizukuGuide(),
             ],
           ),
           _Group(
@@ -93,15 +96,14 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: Text(
                   catalog == null
                       ? 'Not loaded'
-                      : '${catalog.source.label} · '
+                      : '${catalog.packages.length} packages, '
                           'updated ${formatDate(catalog.generated.toLocal())}',
                 ),
-              ),
-              if (catalog != null)
-                ListTile(
-                  title: const Text('Packages'),
-                  subtitle: Text('${catalog.packages.length} ready to install'),
+                trailing: _SyncButton(
+                  syncing: state.syncing,
+                  onPressed: () => _sync(context, state),
                 ),
+              ),
               ListTile(
                 title: const Text('Skin list address'),
                 subtitle: Text(state.listSource),
@@ -109,31 +111,15 @@ class SettingsScreen extends StatelessWidget {
                 onTap: state.syncing ? null : () => _editSource(context, state),
               ),
               ListTile(
-                title: Text(
-                    'Downloaded packages, ${formatBytes(state.cacheBytes)}'),
+                title: const Text('Downloaded packages'),
+                subtitle: Text(state.cacheBytes == 0
+                    ? 'None'
+                    : formatBytes(state.cacheBytes)),
                 trailing: TextButton(
                   onPressed: state.cacheBytes == 0 || state.operation.running
                       ? null
                       : () => _clearCache(context, state),
                   child: const Text('Clear'),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed:
-                        state.syncing ? null : () => _sync(context, state),
-                    icon: state.syncing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.sync_rounded),
-                    label: Text(state.syncing ? 'Syncing' : 'Sync catalog'),
-                  ),
                 ),
               ),
             ],
@@ -147,18 +133,22 @@ class SettingsScreen extends StatelessWidget {
                   expandedInsets: EdgeInsets.zero,
                   showSelectedIcon: false,
                   segments: const [
-                    ButtonSegment(value: ThemeMode.system, label: Text('System')),
+                    ButtonSegment(
+                        value: ThemeMode.system, label: Text('System')),
                     ButtonSegment(value: ThemeMode.light, label: Text('Light')),
                     ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
                   ],
                   selected: {theme.mode},
-                  onSelectionChanged: (s) => theme.setMode(s.first),
+                  onSelectionChanged: (s) {
+                    buzz(HapticFeedback.selectionClick);
+                    theme.setMode(s.first);
+                  },
                 ),
               ),
             ],
           ),
           _Group(
-            title: 'Restore and history',
+            title: 'Repair',
             children: [
               ListTile(
                 title: const Text('Restore and history'),
@@ -167,11 +157,8 @@ class SettingsScreen extends StatelessWidget {
                   '${state.history.length} in history',
                 ),
                 trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const RestoreScreen(),
-                  ),
-                ),
+                onTap: () => Navigator.of(context)
+                    .push(detailRoute(context, const RestoreScreen())),
               ),
             ],
           ),
@@ -255,22 +242,23 @@ class _Group extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 28),
-        Container(
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(color: context.colors.onSurface, width: 3),
+    return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 28, 16, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: context.colors.onSurface, width: 3),
+                ),
+              ),
+              padding: const EdgeInsets.only(top: 10, bottom: 4),
+              child: Text(title, style: context.text.titleMedium),
             ),
-          ),
-          padding: const EdgeInsets.only(top: 10, bottom: 4),
-          child: Text(title, style: context.text.titleMedium),
-        ),
-        ...children,
-      ],
-    );
+            ...children,
+          ],
+        ));
   }
 }
 
@@ -293,9 +281,12 @@ class _StatusTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.colors;
     return ListTile(
-      leading: Icon(
-        ok ? Icons.check_circle_rounded : Icons.error_outline_rounded,
-        color: ok ? cs.onSurface : context.warning,
+      leading: PopSwitcher(
+        child: Icon(
+          ok ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+          key: ValueKey(ok),
+          color: ok ? cs.onSurface : context.warning,
+        ),
       ),
       title: Text(title),
       subtitle: Text(subtitle),
@@ -304,4 +295,98 @@ class _StatusTile extends StatelessWidget {
           : TextButton(onPressed: onAction, child: Text(actionLabel!)),
     );
   }
+}
+
+/// Turns while the catalog syncs, and finishes its turn when that ends.
+class _SyncButton extends StatefulWidget {
+  final bool syncing;
+  final VoidCallback onPressed;
+
+  const _SyncButton({required this.syncing, required this.onPressed});
+
+  @override
+  State<_SyncButton> createState() => _SyncButtonState();
+}
+
+class _SyncButtonState extends State<_SyncButton>
+    with SingleTickerProviderStateMixin {
+  late final _turn = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _update();
+  }
+
+  @override
+  void didUpdateWidget(_SyncButton old) {
+    super.didUpdateWidget(old);
+    if (old.syncing != widget.syncing) _update();
+  }
+
+  void _update() {
+    if (widget.syncing && !MediaQuery.disableAnimationsOf(context)) {
+      _turn.repeat();
+    } else if (_turn.isAnimating) {
+      _turn.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _turn.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: widget.syncing ? 'Syncing' : 'Sync catalog',
+        color: context.colors.onSurface,
+        // In line with the icons of the rows below.
+        padding: EdgeInsets.zero,
+        alignment: Alignment.centerRight,
+        onPressed: widget.syncing ? null : widget.onPressed,
+        icon: RotationTransition(
+          // Counter-clockwise, the way the arrows point.
+          turns: ReverseAnimation(_turn),
+          child: const Icon(Icons.sync_rounded),
+        ),
+      );
+}
+
+class _ShizukuGuide extends StatelessWidget {
+  const _ShizukuGuide();
+
+  static const _steps = [
+    'Install Shizuku from Google Play or GitHub.',
+    'Turn on Developer options on your phone.',
+    'Turn on Wireless debugging.',
+    'In Shizuku, choose Pairing and enter the code.',
+    'Tap Start in Shizuku.',
+    'Come back to Bang Bang and allow the permission.',
+  ];
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+        shape: const RoundedRectangleBorder(),
+        collapsedShape: const RoundedRectangleBorder(),
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        title: const Text('Shizuku setup guide'),
+        children: [
+          for (final (i, step) in _steps.indexed)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                '${i + 1}. $step',
+                style: context.text.bodyMedium
+                    ?.copyWith(color: context.colors.onSurfaceVariant),
+              ),
+            ),
+        ],
+      );
 }

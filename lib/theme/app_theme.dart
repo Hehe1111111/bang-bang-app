@@ -10,6 +10,8 @@ const Color kMutedDark = Color(0xFFA39D8E);
 const Color kMutedLight = Color(0xFF6A655A);
 const Color kPanelDark = Color(0xFF211E18);
 const Color kPanelDisabled = Color(0xFF2A2721);
+const Color kErrorOnPanel = Color(0xFFFF8A7A);
+const Color kTrack = Color(0xFF3A362D);
 const Color kWarnOnPanel = Color(0xFFF2B84B);
 
 const ColorScheme _darkScheme = ColorScheme(
@@ -83,6 +85,10 @@ extension AppThemeContext on BuildContext {
   TextTheme get text => Theme.of(this).textTheme;
   bool get isDark => Theme.of(this).brightness == Brightness.dark;
 
+  /// [ms] milliseconds, or none when the system asks for no animation.
+  Duration motion(int ms) =>
+      Duration(milliseconds: MediaQuery.disableAnimationsOf(this) ? 0 : ms);
+
   /// Warning text on the page background.
   Color get warning =>
       isDark ? const Color(0xFFF2B84B) : const Color(0xFF7A4A00);
@@ -128,11 +134,7 @@ TextStyle displayStyle(
   double width = 62,
 }) =>
     archivo(size,
-        weight: 900,
-        width: width,
-        height: height,
-        spacing: -0.5,
-        color: color);
+        weight: 900, width: width, height: height, spacing: -0.5, color: color);
 
 ThemeData buildAppTheme() => _build(_lightScheme);
 
@@ -153,9 +155,7 @@ TextTheme _textTheme(ColorScheme cs) {
     labelMedium: archivo(13, weight: 600, height: 1.3),
     labelSmall: archivo(13, weight: 600, height: 1.3),
   );
-  return base
-      .merge(mine)
-      .apply(
+  return base.merge(mine).apply(
         fontFamily: 'Archivo',
         bodyColor: cs.onSurface,
         displayColor: cs.onSurface,
@@ -203,13 +203,6 @@ ThemeData _build(ColorScheme cs) {
       centerTitle: false,
       titleTextStyle: text.titleLarge,
     ),
-    cardTheme: CardThemeData(
-      color: cs.surfaceContainer,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      shape: square,
-    ),
     filledButtonTheme:
         FilledButtonThemeData(style: filled(cs.primary, cs.onPrimary)),
     textButtonTheme: TextButtonThemeData(
@@ -221,33 +214,11 @@ ThemeData _build(ColorScheme cs) {
             s.contains(WidgetState.disabled) ? disabledFg : cs.onSurface),
       ),
     ),
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: ButtonStyle(
-        minimumSize: const WidgetStatePropertyAll(Size(64, 48)),
-        shape: const WidgetStatePropertyAll(square),
-        textStyle: WidgetStatePropertyAll(text.labelLarge),
-        side: WidgetStatePropertyAll(BorderSide(color: cs.onSurface, width: 2)),
-        foregroundColor: WidgetStateProperty.resolveWith((s) =>
-            s.contains(WidgetState.disabled) ? disabledFg : cs.onSurface),
-      ),
-    ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         minimumSize: const Size(48, 48),
         shape: square,
       ),
-    ),
-    chipTheme: ChipThemeData(
-      backgroundColor: cs.surfaceContainerHigh,
-      selectedColor: cs.primaryContainer,
-      disabledColor: disabledBg,
-      side: BorderSide(color: cs.outline),
-      shape: square,
-      showCheckmark: false,
-      labelStyle: text.labelMedium?.copyWith(color: cs.onSurface),
-      secondaryLabelStyle:
-          text.labelMedium?.copyWith(color: cs.onPrimaryContainer),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: false,
@@ -293,17 +264,9 @@ ThemeData _build(ColorScheme cs) {
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: cs.inverseSurface,
-      contentTextStyle:
-          text.bodyMedium?.copyWith(color: cs.onInverseSurface),
+      contentTextStyle: text.bodyMedium?.copyWith(color: cs.onInverseSurface),
       actionTextColor: cs.inversePrimary,
       elevation: 0,
-      shape: square,
-    ),
-    bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: cs.surfaceContainerHigh,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      showDragHandle: true,
       shape: square,
     ),
     dialogTheme: DialogThemeData(

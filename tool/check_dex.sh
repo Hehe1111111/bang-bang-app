@@ -8,9 +8,9 @@ for c in 'Lapp/bangbang/shizuku/UserService;' 'Lmoe/shizuku/server/IShizukuServi
   grep -qF "Class descriptor  : '$c'" "$tmp/dump.txt" || { echo "missing class $c"; exit 1; }
 done
 grep -A4 -F "Class descriptor  : 'Lapp/bangbang/shizuku/UserService;'" "$tmp/dump.txt" \
-  | grep -qF 'IUnzipService$Stub' || { echo 'UserService is not a binder stub'; exit 1; }
+  | grep -qF 'IGameFileService$Stub' || { echo 'UserService is not a binder stub'; exit 1; }
 # addUserService must transact with code 12 (0x0c).
 awk '/IShizukuService\$Stub\$Proxy\.addUserService:/{f=1} f{print} f&&/return /{exit}' "$tmp/dump.txt" > "$tmp/add.txt"
 grep -q '#int 12' "$tmp/add.txt" && grep -q 'transact' "$tmp/add.txt" \
   || { echo 'addUserService transaction 12 is missing'; cat "$tmp/add.txt"; exit 1; }
-echo "OK: UserService is an IUnzipService.Stub and addUserService transacts with code 12"
+echo "OK: UserService is an IGameFileService.Stub and addUserService transacts with code 12"

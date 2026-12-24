@@ -1,10 +1,8 @@
 package app.bangbang.shizuku;
 
-import app.bangbang.shizuku.IUnzipCallback;
-
-interface IUnzipService {
-    void unzip(String source, String target, IUnzipCallback callback) = 1;
-    boolean deleteFolder(String path) = 2;
+interface IGameFileService {
+    /** Deletes one file, never a folder; true if it is missing or deleted. */
+    boolean deleteFile(String path) = 2;
     int getUid() = 3;
     /** Proves the service can create, read back and delete a file below [dir]. */
     boolean probe(String dir) = 4;

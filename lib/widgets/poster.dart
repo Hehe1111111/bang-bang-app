@@ -76,8 +76,7 @@ class FitDisplayText extends StatelessWidget {
           maxLines: maxLines,
           overflow: TextOverflow.ellipsis,
           textAlign: align,
-          style: displayStyle(size,
-              color: color, height: height, width: width),
+          style: displayStyle(size, color: color, height: height, width: width),
         );
       },
     );
@@ -194,8 +193,7 @@ class _UnderlineTabsState extends State<UnderlineTabs> {
     final widths = _widths(context);
     final starts = _starts(widths);
     final sel = _sel;
-    final duration =
-        MediaQuery.disableAnimationsOf(context) ? Duration.zero : _slide;
+    final duration = context.motion(_slide.inMilliseconds);
 
     return SizedBox(
       height: _height,
@@ -272,90 +270,25 @@ class _UnderlineTabsState extends State<UnderlineTabs> {
   }
 }
 
-/// Scales its child down a little while it is pressed. Does not draw a
-/// ripple. Calls [onTap] when given; otherwise it only watches the touch, so
-/// it can sit around a button that handles the tap itself.
-class PressScale extends StatefulWidget {
-  final Widget child;
-  final VoidCallback? onTap;
-  final bool enabled;
-
-  const PressScale({
-    super.key,
-    required this.child,
-    this.onTap,
-    this.enabled = true,
-  });
-
-  @override
-  State<PressScale> createState() => _PressScaleState();
-}
-
-class _PressScaleState extends State<PressScale> {
-  bool _down = false;
-  Offset _start = Offset.zero;
-
-  void _set(bool v) {
-    if (_down != v && mounted) setState(() => _down = v);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final on = widget.enabled && !MediaQuery.disableAnimationsOf(context);
-    final child = AnimatedScale(
-      scale: on && _down ? 0.97 : 1,
-      duration: const Duration(milliseconds: 100),
-      curve: Curves.easeOut,
-      child: widget.child,
-    );
-    // Raw pointers, so even a quick tap shows. Moving (a scroll) lets go.
-    return Listener(
-      onPointerDown: (e) {
-        _start = e.position;
-        _set(true);
-      },
-      onPointerMove: (e) {
-        if ((e.position - _start).distance > 10) _set(false);
-      },
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: widget.onTap == null
-          ? child
-          : GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onTap,
-              child: child,
-            ),
-    );
-  }
-}
-
-/// Square action button for use on ink panels.
+/// Accent action button for use on ink panels.
 class PanelButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
-
-  /// Paper fill instead of accent (the Active state).
-  final bool quiet;
-  final IconData? icon;
 
   const PanelButton({
     super.key,
     required this.label,
     required this.onPressed,
-    this.quiet = false,
-    this.icon,
   });
 
   @override
   Widget build(BuildContext context) {
-    final bg = quiet ? kPaper : kAccent;
     final style = FilledButton.styleFrom(
-      minimumSize: const Size(88, 48),
-      backgroundColor: bg,
+      minimumSize: const Size(98, 48),
+      backgroundColor: kAccent,
       foregroundColor: kInk,
-      disabledBackgroundColor: quiet ? kPaper : kPanelDisabled,
-      disabledForegroundColor: quiet ? kInk : kMutedDark,
+      disabledBackgroundColor: kPanelDisabled,
+      disabledForegroundColor: kMutedDark,
       shape: const RoundedRectangleBorder(),
       padding: const EdgeInsets.symmetric(horizontal: 16),
       textStyle: archivo(15, weight: 800, height: 1.2),
@@ -367,27 +300,48 @@ class PanelButton extends StatelessWidget {
             buzz(HapticFeedback.lightImpact);
             tap();
           };
-    final text = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
     return PressScale(
       enabled: tap != null,
-      child: icon == null
-          ? FilledButton(onPressed: press, style: style, child: text)
-          : FilledButton.icon(
-              onPressed: press,
-              style: style,
-              icon: Icon(icon, size: 20),
-              label: text,
-            ),
+      child: FilledButton(
+        onPressed: press,
+        style: style,
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
     );
   }
 }
 
-/// Full-bleed art tile: name on the art, optional count tag and active mark.
+/// The orange square on art whose skin or extra is in the game.
+class ActiveMark extends StatelessWidget {
+  final bool active;
+
+  const ActiveMark({super.key, required this.active});
+
+  @override
+  Widget build(BuildContext context) => PopSwitcher(
+        child: SizedBox.square(
+          key: ValueKey(active),
+          dimension: 12,
+          child: active
+              ? DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: kAccent,
+                    border: Border.all(color: kPaper, width: 2),
+                  ),
+                )
+              : null,
+        ),
+      );
+}
+
+/// Full-bleed art tile: name on the art, optional [caption] above it, count
+/// tag and mark.
 class ArtTile extends StatelessWidget {
   final String imageUrl;
   final String title;
+  final String caption;
   final String? tag;
-  final bool marker;
+  final bool active;
   final VoidCallback? onTap;
 
   /// Shared element tag for the move to a detail page.
@@ -401,8 +355,9 @@ class ArtTile extends StatelessWidget {
     super.key,
     required this.imageUrl,
     required this.title,
+    this.caption = '',
     this.tag,
-    this.marker = false,
+    this.active = false,
     this.onTap,
     this.heroTag,
     this.sourceAspect = 16 / 9,
@@ -453,11 +408,27 @@ class ArtTile extends StatelessWidget {
                 left: 10,
                 right: 10,
                 bottom: 8,
-                child: FitDisplayText(
-                  title,
-                  maxSize: 36,
-                  minSize: 14,
-                  color: Colors.white,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (caption.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          caption,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: archivo(13,
+                              weight: 700, height: 1.2, color: kPaper),
+                        ),
+                      ),
+                    FitDisplayText(
+                      title,
+                      maxSize: caption.isEmpty ? 36 : 28,
+                      minSize: 14,
+                      color: Colors.white,
+                    ),
+                  ],
                 ),
               ),
               if (tag != null)
@@ -474,19 +445,11 @@ class ArtTile extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (marker)
-                Positioned(
-                  top: 8,
-                  left: 8,
-                  child: Container(
-                    width: 12,
-                    height: 12,
-                    decoration: BoxDecoration(
-                      color: kAccent,
-                      border: Border.all(color: kPaper, width: 2),
-                    ),
-                  ),
-                ),
+              Positioned(
+                top: 8,
+                left: 8,
+                child: ActiveMark(active: active),
+              ),
             ],
           ),
         ),

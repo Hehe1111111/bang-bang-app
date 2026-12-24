@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../models/search.dart';
 import '../state/app_state.dart';
-import '../theme/app_theme.dart';
+import '../widgets/browse_page.dart';
 import '../widgets/common.dart';
 import '../widgets/poster.dart';
-import '../widgets/setup_card.dart';
 import 'hero_detail_screen.dart';
 
 class HeroesScreen extends StatefulWidget {
@@ -17,279 +16,105 @@ class HeroesScreen extends StatefulWidget {
   State<HeroesScreen> createState() => _HeroesScreenState();
 }
 
-class _HeroesScreenState extends State<HeroesScreen>
-    with SingleTickerProviderStateMixin {
-  final _search = TextEditingController();
-  late final AnimationController _fade = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 160),
-    value: 1,
-  );
-  final _filterKey = GlobalKey();
+class _HeroesScreenState extends State<HeroesScreen> {
   String _query = '';
   String? _role;
-  List<HeroEntry>? _indexedHeroes;
-  List<String> _roleOptions = [];
-  final _searchKeys = <HeroEntry, List<String>>{};
-  final _heroRoles = <HeroEntry, List<String>>{};
+  List<HeroEntry>? _indexed;
+  late HeroSearch _search;
+  List<String> _roles = const [];
 
-  @override
-  void dispose() {
-    _search.dispose();
-    _fade.dispose();
-    super.dispose();
-  }
-
-  static List<String> _roleTokens(String role) =>
-      role.split(RegExp(r'[\s/]+')).where((t) => t.isNotEmpty).toList();
+  static Iterable<String> _rolesOf(HeroEntry hero) =>
+      hero.heroInfo.role.split(RegExp(r'[\s/]+')).where((t) => t.isNotEmpty);
 
   void _index(List<HeroEntry> heroes) {
-    if (identical(heroes, _indexedHeroes)) return;
-    _indexedHeroes = heroes;
-    _searchKeys.clear();
-    _heroRoles.clear();
-    for (final hero in heroes) {
-      _heroRoles[hero] = _roleTokens(hero.heroInfo.role);
-      _searchKeys[hero] = [
-        hero.heroInfo.name.toLowerCase(),
-        for (final skin in hero.skins) skin.name.toLowerCase(),
-        for (final skin in hero.customSkins) skin.name.toLowerCase(),
-      ];
-    }
-    _roleOptions = _heroRoles.values.expand((roles) => roles).toSet().toList()
-      ..sort();
+    if (identical(heroes, _indexed)) return;
+    _indexed = heroes;
+    _search = HeroSearch(heroes);
+    _roles = heroes.expand(_rolesOf).toSet().toList()..sort();
   }
 
-  /// Search or role changed: fade the new results in, from the top.
-  void _filtered(VoidCallback change) {
-    setState(change);
-    final scroll = PrimaryScrollController.maybeOf(context);
-    final filter = _filterKey.currentContext?.findRenderObject();
-    if (scroll != null && scroll.hasClients && filter is RenderSliver) {
-      // Where the filters pin: the title stays away if it was scrolled away.
-      final top = filter.constraints.precedingScrollExtent;
-      if (scroll.offset > top) scroll.jumpTo(top);
-    }
-    if (!MediaQuery.disableAnimationsOf(context)) _fade.forward(from: 0.25);
-  }
-
-  Future<void> _refresh() async {
-    final err = await context.read<AppState>().reloadCatalog();
-    if (!mounted || err == null) return;
-    showSnack(context, err);
-  }
+  static String _count(int n, String thing) =>
+      '$n $thing${n == 1 ? '' : thing == 'hero' ? 'es' : 's'}';
 
   @override
   Widget build(BuildContext context) {
-    final status = context.select((AppState state) =>
-        (state.heroes, state.loading, state.loadError, state.activeSkins));
-    final (heroes, loading, loadError, activeSkins) = status;
+    final (heroes, active) =
+        context.select((AppState s) => (s.heroes, s.activeSkins));
     _index(heroes);
-    final roles = _roleOptions;
-    final role = roles.contains(_role) ? _role : null;
-    final q = _query.trim().toLowerCase();
-    final filtered = heroes
-        .where((hero) =>
-            (role == null || _heroRoles[hero]!.contains(role)) &&
-            (q.isEmpty || _searchKeys[hero]!.any((name) => name.contains(q))))
-        .toList();
-    final activeIds = activeSkins.keys.toSet();
-    final cs = context.colors;
+    final role = _roles.contains(_role) ? _role : null;
+    final searching = _query.trim().isNotEmpty;
+    final found = _search.find(_query);
+    final all = searching
+        ? found.hits
+        : [for (final hero in heroes) SearchHit(hero, null, 0)];
+    final hits = role == null
+        ? all
+        : all.where((hit) => _rolesOf(hit.hero).contains(role)).toList();
+    final skins = hits.where((hit) => hit.look != null).length;
 
-    var count = '';
-    if (heroes.isNotEmpty) {
-      count = filtered.length == heroes.length
-          ? '${heroes.length} heroes'
-          : '${filtered.length} of ${heroes.length} heroes';
-      if (activeIds.isNotEmpty) count = '$count, ${activeIds.length} active';
-    }
+    final note = [
+      if (searching && found.close && hits.isNotEmpty) 'Closest matches',
+      if (hits.isEmpty) 'No matches',
+      if (hits.length > skins) _count(hits.length - skins, 'hero'),
+      if (skins > 0) _count(skins, 'skin'),
+      if (!searching && role == null && active.isNotEmpty)
+        '${active.length} active',
+    ].join(', ');
 
-    Widget content;
-    if (loading && heroes.isEmpty) {
-      content = const SliverFillRemaining(
-        hasScrollBody: false,
-        child: Center(child: CircularProgressIndicator()),
-      );
-    } else if (heroes.isEmpty) {
-      content = SliverFillRemaining(
-        hasScrollBody: false,
-        child: EmptyState(
-          icon: Icons.cloud_off_rounded,
-          title: 'Could not load heroes',
-          message: loadError ?? 'The catalog is empty.',
-          actionLabel: 'Try again',
-          onAction: _refresh,
-        ),
-      );
-    } else if (filtered.isEmpty) {
-      content = const SliverFillRemaining(
-        hasScrollBody: false,
-        child: EmptyState(
-          icon: Icons.search_off_rounded,
-          title: 'No heroes found',
-          message: 'Try another name or role.',
-        ),
-      );
-    } else {
-      content = SliverLayoutBuilder(
-        builder: (context, c) {
-          final w = c.crossAxisExtent;
-          final cols = w >= 900 ? 4 : (w >= 600 ? 3 : 2);
-          return SliverGrid.builder(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: cols,
-              mainAxisSpacing: 4,
-              crossAxisSpacing: 4,
-              childAspectRatio: 0.88,
-            ),
-            itemCount: filtered.length,
-            itemBuilder: (context, i) => _HeroCard(
-              hero: filtered[i],
-              active: activeIds.contains(filtered[i].heroInfo.id),
-            ),
-          );
-        },
-      );
-    }
-
-    final search = TextField(
-      controller: _search,
-      textInputAction: TextInputAction.search,
-      onChanged: (v) => _filtered(() => _query = v),
-      decoration: InputDecoration(
-        hintText: 'Search heroes or skins',
-        contentPadding: const EdgeInsets.symmetric(vertical: 10),
-        suffixIcon: _query.isEmpty
-            ? null
-            : IconButton(
-                tooltip: 'Clear search',
-                icon: const Icon(Icons.close_rounded),
-                onPressed: () {
-                  _search.clear();
-                  _filtered(() => _query = '');
+    return BrowsePage(
+      title: 'Heroes',
+      note: heroes.isEmpty ? '' : note,
+      hint: 'Search heroes or skins',
+      onSearch: (text) => setState(() => _query = text),
+      tabs: ['All', ..._roles],
+      tab: role == null ? 0 : _roles.indexOf(role) + 1,
+      onTab: (i) => setState(() => _role = i == 0 ? null : _roles[i - 1]),
+      showUpdates: true,
+      empty: heroes.isEmpty,
+      shown: Object.hashAll(
+          [for (final hit in hits) (hit.hero.heroInfo.id, hit.look?.name)]),
+      results: hits.isEmpty
+          ? SliverFillRemaining(
+              hasScrollBody: false,
+              child: EmptyState(
+                icon: Icons.search_off_rounded,
+                title: 'Nothing found',
+                message: all.isEmpty
+                    ? 'Try a hero, a skin or a type like Starlight.'
+                    : '${_count(all.length, 'result')} in other roles.',
+                actionLabel: all.isEmpty ? null : 'Show all roles',
+                onAction: () => setState(() => _role = null),
+              ),
+            )
+          : SliverLayoutBuilder(
+              builder: (context, c) => SliverGrid.builder(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: gridColumns(c.crossAxisExtent),
+                  mainAxisSpacing: 4,
+                  crossAxisSpacing: 4,
+                  childAspectRatio: 0.88,
+                ),
+                itemCount: hits.length,
+                itemBuilder: (context, i) {
+                  final hero = hits[i].hero;
+                  final look = hits[i].look;
+                  final wearing = active[hero.heroInfo.id];
+                  return look == null
+                      ? _HeroTile(hero: hero, active: wearing != null)
+                      : _LookTile(
+                          hero: hero, look: look, active: wearing == look.name);
                 },
               ),
-      ),
-    );
-
-    return SafeArea(
-      bottom: false,
-      child: RefreshIndicator(
-        onRefresh: _refresh,
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const FitDisplayText('Heroes', maxSize: 74, minSize: 36),
-                    if (count.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(
-                          count,
-                          style: context.text.bodyMedium?.copyWith(
-                            color: cs.onSurface,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
             ),
-            const SliverToBoxAdapter(
-              child: SetupBanner(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
-              ),
-            ),
-            const SliverToBoxAdapter(
-              child: UpdateBanner(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
-              ),
-            ),
-            SliverPersistentHeader(
-              key: _filterKey,
-              pinned: true,
-              delegate: _FilterHeader(
-                search: search,
-                strip: roles.isEmpty
-                    ? null
-                    : UnderlineTabs(
-                        labels: ['All', ...roles],
-                        selected: role == null ? 0 : roles.indexOf(role) + 1,
-                        onSelected: (i) => _filtered(
-                            () => _role = i == 0 ? null : roles[i - 1]),
-                      ),
-              ),
-            ),
-            SliverFadeTransition(opacity: _fade, sliver: content),
-            const SliverToBoxAdapter(child: SizedBox(height: 8)),
-          ],
-        ),
-      ),
     );
   }
 }
 
-/// Search field and role strip, pinned under the status bar. A thin divider
-/// shows only while content scrolls beneath it.
-class _FilterHeader extends SliverPersistentHeaderDelegate {
-  final Widget search;
-  final Widget? strip;
-
-  _FilterHeader({required this.search, required this.strip});
-
-  static const _searchHeight = 56.0;
-  static const _stripHeight = 48.0;
-
-  double get _extent =>
-      8 + _searchHeight + (strip == null ? 8 : _stripHeight) + 1;
-
-  @override
-  double get minExtent => _extent;
-
-  @override
-  double get maxExtent => _extent;
-
-  @override
-  Widget build(
-      BuildContext context, double shrinkOffset, bool overlapsContent) {
-    final cs = context.colors;
-    return ColoredBox(
-      color: cs.surface,
-      child: Column(
-        children: [
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SizedBox(height: _searchHeight, child: search),
-          ),
-          if (strip == null) const SizedBox(height: 8) else strip!,
-          SizedBox(
-            height: 1,
-            child: ColoredBox(
-              color: overlapsContent ? cs.outlineVariant : Colors.transparent,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  bool shouldRebuild(_FilterHeader old) => true;
-}
-
-class _HeroCard extends StatelessWidget {
+class _HeroTile extends StatelessWidget {
   final HeroEntry hero;
   final bool active;
 
-  const _HeroCard({required this.hero, required this.active});
+  const _HeroTile({required this.hero, required this.active});
 
   @override
   Widget build(BuildContext context) {
@@ -303,7 +128,7 @@ class _HeroCard extends StatelessWidget {
       decodeHeight: kTileDecodeHeight,
       title: info.name,
       tag: skins.toString().padLeft(2, '0'),
-      marker: active,
+      active: active,
       heroTag: heroTag,
       semanticsLabel: '${info.name}, $skins skins'
           '${active ? ', has an active skin' : ''}',
@@ -311,4 +136,27 @@ class _HeroCard extends StatelessWidget {
           detailRoute(context, HeroDetailScreen(hero: hero, heroTag: heroTag))),
     );
   }
+}
+
+/// A skin found by its own name or type. Opens its hero with the skin on top.
+class _LookTile extends StatelessWidget {
+  final HeroEntry hero;
+  final HeroLook look;
+  final bool active;
+
+  const _LookTile(
+      {required this.hero, required this.look, required this.active});
+
+  @override
+  Widget build(BuildContext context) => ArtTile(
+        imageUrl: look.image,
+        decodeHeight: kTileDecodeHeight,
+        title: look.title,
+        caption: hero.heroInfo.name,
+        active: active,
+        semanticsLabel: '${look.title}, ${hero.heroInfo.name}'
+            '${active ? ', active' : ''}',
+        onTap: () => Navigator.of(context).push(detailRoute(
+            context, HeroDetailScreen(hero: hero, focus: look.name))),
+      );
 }

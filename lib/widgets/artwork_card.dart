@@ -1,23 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'app_image.dart';
 import 'common.dart';
+import 'install_control.dart';
 import 'poster.dart';
 
 /// Skin row: art on top, ink panel below with name, size and build date,
-/// a warning when needed, the Install button and an optional save toggle.
+/// a warning when needed, the install control and an optional save toggle.
 /// Pure widget: all state comes in through parameters.
 class ArtworkCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final String imageUrl;
   final String meta;
-  final bool metaWarn;
   final String warning;
   final String description;
-  final String actionLabel;
   final bool active;
 
   /// Installed, but a fixed package is out.
@@ -26,10 +26,11 @@ class ArtworkCard extends StatelessWidget {
 
   /// Quieter look for items that cannot be installed at all.
   final bool quiet;
-  final bool busy;
-  final double? progress;
-  final String progressLabel;
   final bool enabled;
+
+  /// The running operation when it works on this skin.
+  final OperationState? progress;
+  final bool finished;
   final VoidCallback? onAction;
   final VoidCallback? onRestore;
   final bool? favorite;
@@ -41,18 +42,15 @@ class ArtworkCard extends StatelessWidget {
     required this.imageUrl,
     this.subtitle = '',
     this.meta = '',
-    this.metaWarn = false,
     this.warning = '',
     this.description = '',
-    this.actionLabel = 'Install',
     this.active = false,
     this.outdated = false,
     this.unavailable = false,
     this.quiet = false,
-    this.busy = false,
-    this.progress,
-    this.progressLabel = '',
     this.enabled = true,
+    this.progress,
+    this.finished = false,
     this.onAction,
     this.onRestore,
     this.favorite,
@@ -64,130 +62,109 @@ class ArtworkCard extends StatelessWidget {
     final text = context.text;
     final fav = favorite;
     final note = warning;
-    final showMeta = meta.isNotEmpty;
+    final muted = text.bodySmall?.copyWith(color: context.onPanelMuted);
+    final line = progress?.detail ?? meta;
 
     return Material(
       color: context.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AspectRatio(
-            aspectRatio: 2.5,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                AppImage(url: imageUrl, alignment: kArtAlign),
-                if (quiet) const ColoredBox(color: Color(0x8015130F)),
-              ],
-            ),
+          _Art(
+            children: [
+              AppImage(url: imageUrl, alignment: kArtAlign),
+              if (quiet) const ColoredBox(color: Color(0x8015130F)),
+              Positioned(top: 8, left: 8, child: ActiveMark(active: active)),
+            ],
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Row(
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          FitDisplayText(
-                            title,
-                            maxSize: 24,
-                            minSize: 13,
-                            width: 70,
-                            height: 1.0,
-                            color:
-                                quiet ? context.onPanelMuted : context.onPanel,
-                          ),
-                          if (subtitle.isNotEmpty)
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: text.bodySmall
-                                  ?.copyWith(color: context.onPanelMuted),
-                            ),
-                          if (showMeta)
-                            Text(
-                              meta,
-                              style: text.bodySmall
-                                  ?.copyWith(color: context.onPanelMuted),
-                            ),
-                          if (description.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Text(
-                                description,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.bodySmall
-                                    ?.copyWith(color: context.onPanelMuted),
-                              ),
-                            ),
-                          if (note.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Padding(
-                                    padding: EdgeInsets.only(top: 2, right: 4),
-                                    child: Icon(Icons.warning_amber_rounded,
-                                        size: 16, color: kWarnOnPanel),
-                                  ),
-                                  Expanded(
-                                    child: Text(
-                                      note,
-                                      style: text.bodySmall?.copyWith(
-                                          color: kWarnOnPanel,
-                                          fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FitDisplayText(
+                        title,
+                        maxSize: 24,
+                        minSize: 13,
+                        width: 70,
+                        height: 1.0,
+                        color: quiet ? context.onPanelMuted : context.onPanel,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    if (!busy) _action(),
-                    if (fav != null)
-                      _HeartButton(saved: fav, onPressed: onFavorite),
-                  ],
-                ),
-                if (active && onRestore != null && !busy)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: enabled ? onRestore : null,
-                      child: const Text('Restore'),
-                    ),
-                  ),
-                if (busy)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8, right: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        LinearProgressIndicator(
-                          value: progress,
-                          color: kAccent,
-                          backgroundColor: const Color(0xFF3A362D),
-                        ),
-                        const SizedBox(height: 6),
+                      if (subtitle.isNotEmpty)
                         Text(
-                          progressLabel.isEmpty ? 'Working' : progressLabel,
+                          subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: text.bodySmall
-                              ?.copyWith(color: context.onPanelMuted),
+                          style: muted,
                         ),
-                      ],
-                    ),
+                      if (line.isNotEmpty)
+                        AnimatedSwitcher(
+                          duration: context.motion(180),
+                          layoutBuilder: (current, previous) => Stack(
+                            children: [
+                              ...previous,
+                              if (current != null) current
+                            ],
+                          ),
+                          child: Text(
+                            line,
+                            key: ValueKey(progress != null),
+                            style: progress == null
+                                ? muted
+                                : muted?.copyWith(color: context.onPanel),
+                          ),
+                        ),
+                      if (description.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: muted,
+                          ),
+                        ),
+                      if (note.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Padding(
+                                padding: EdgeInsets.only(top: 2, right: 4),
+                                child: Icon(Icons.warning_amber_rounded,
+                                    size: 16, color: kWarnOnPanel),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  note,
+                                  style: text.bodySmall?.copyWith(
+                                      color: kWarnOnPanel,
+                                      fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
+                ),
+                const SizedBox(width: 8),
+                InstallControl(
+                  active: active,
+                  outdated: outdated,
+                  unavailable: unavailable,
+                  enabled: enabled,
+                  progress: progress,
+                  finished: finished,
+                  onInstall: onAction,
+                  onRestore: onRestore,
+                ),
+                if (fav != null)
+                  _HeartButton(saved: fav, onPressed: onFavorite),
               ],
             ),
           ),
@@ -195,31 +172,41 @@ class ArtworkCard extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _action() {
-    if (active && outdated && onAction != null) {
-      return PanelButton(
-        label: 'Update',
-        icon: Icons.update_rounded,
-        onPressed: enabled ? onAction : null,
+/// The art strip of a card. A tap unfolds it to the whole picture and back.
+class _Art extends StatefulWidget {
+  final List<Widget> children;
+
+  const _Art({required this.children});
+
+  @override
+  State<_Art> createState() => _ArtState();
+}
+
+class _ArtState extends State<_Art> {
+  bool _whole = false;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: _whole ? 'Show less of the art' : 'Show the whole art',
+        child: GestureDetector(
+          onTap: () {
+            buzz(HapticFeedback.selectionClick);
+            setState(() => _whole = !_whole);
+          },
+          child: TweenAnimationBuilder<double>(
+            // Just over 16:9, so the image keeps its decoded size.
+            tween: Tween(end: _whole ? 1.78 : 2.5),
+            duration: context.motion(280),
+            curve: Curves.easeInOutCubic,
+            builder: (_, aspect, child) =>
+                AspectRatio(aspectRatio: aspect, child: child),
+            child: Stack(fit: StackFit.expand, children: widget.children),
+          ),
+        ),
       );
-    }
-    if (active) {
-      return PanelButton(
-        label: onAction == null ? 'Active' : 'Reinstall',
-        icon: Icons.check_rounded,
-        quiet: true,
-        onPressed: enabled ? onAction : null,
-      );
-    }
-    if (unavailable) {
-      return const PanelButton(label: 'Unavailable', onPressed: null);
-    }
-    return PanelButton(
-      label: actionLabel,
-      onPressed: enabled ? onAction : null,
-    );
-  }
 }
 
 /// Heart toggle that pops when the item gets saved.
@@ -280,11 +267,15 @@ class _HeartButtonState extends State<_HeartButton>
               buzz(HapticFeedback.lightImpact);
               widget.onPressed!();
             },
-      style: IconButton.styleFrom(foregroundColor: saved ? kAccent : kPaper),
       icon: ScaleTransition(
         scale: _pop.animate(_c),
-        child: Icon(
-          saved ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        child: AnimatedSwitcher(
+          duration: context.motion(160),
+          child: Icon(
+            saved ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            key: ValueKey(saved),
+            color: saved ? kAccent : kPaper,
+          ),
         ),
       ),
     );

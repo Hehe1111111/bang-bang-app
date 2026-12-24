@@ -70,27 +70,13 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<bool> _confirmClose() async {
     if (!mounted) return false;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Close Mobile Legends?'),
-        content: const Text(
-          "It has to be closed while files change. If you're in a match, "
+    return confirm(
+      context,
+      title: 'Close Mobile Legends?',
+      message: "It has to be closed while files change. If you're in a match, "
           'this counts as leaving it.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Close and install'),
-          ),
-        ],
-      ),
+      action: 'Close game',
     );
-    return ok == true;
   }
 
   @override
@@ -102,15 +88,19 @@ class _HomeShellState extends State<HomeShell> {
       },
       child: Scaffold(
         body: OperationHost(
-          child: IndexedStack(
+          child: FadeOnChange(
+            value: _index,
             index: _index,
-            children: [
-              for (var i = 0; i < _pages.length; i++)
-                PrimaryScrollController(
-                  controller: _scrolls[i],
-                  child: _pages[i],
-                ),
-            ],
+            child: IndexedStack(
+              index: _index,
+              children: [
+                for (var i = 0; i < _pages.length; i++)
+                  PrimaryScrollController(
+                    controller: _scrolls[i],
+                    child: _pages[i],
+                  ),
+              ],
+            ),
           ),
         ),
         bottomNavigationBar: _NavBar(index: _index, onSelected: _select),
@@ -134,87 +124,92 @@ class _NavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 180);
+    final duration = context.motion(220);
     return Material(
       color: kInk,
       child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom),
-        child: Row(
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom),
+        child: Stack(
           children: [
-            for (var i = 0; i < _items.length; i++)
-              Expanded(
-                child: Semantics(
-                  button: true,
-                  selected: i == index,
-                  label: _items[i].$3,
-                  onTap: () => onSelected(i),
-                  excludeSemantics: true,
-                  child: InkWell(
-                    onTap: () => onSelected(i),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 56),
-                      child: Stack(
-                        alignment: Alignment.topCenter,
-                        children: [
-                          AnimatedContainer(
-                            duration: duration,
-                            curve: Curves.easeOutCubic,
-                            height: 3,
-                            width: i == index ? 28 : 0,
-                            color: kAccent,
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Center(
-                              heightFactor: 1,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AnimatedScale(
-                                    scale: i == index ? 1.12 : 1,
-                                    duration: duration,
-                                    curve: Curves.easeOutCubic,
-                                    child: AnimatedSwitcher(
-                                      duration: duration,
-                                      child: Icon(
-                                        i == index
-                                            ? _items[i].$2
-                                            : _items[i].$1,
-                                        key: ValueKey(i == index),
-                                        size: 24,
-                                        color: i == index
-                                            ? kNavSelected
-                                            : kMutedDark,
-                                      ),
-                                    ),
-                                  ),
-                                  AnimatedDefaultTextStyle(
-                                    duration: duration,
-                                    style: archivo(
-                                      13,
-                                      weight: 700,
-                                      height: 1.2,
-                                      color: i == index
-                                          ? kNavSelected
-                                          : kMutedDark,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    child: Text(_items[i].$3),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+            Row(
+              children: [
+                for (var i = 0; i < _items.length; i++)
+                  Expanded(child: _item(i, duration)),
+              ],
+            ),
+            // One marker that slides, like the one under the tab strips.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedAlign(
+                  duration: context.motion(260),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment(index / (_items.length - 1) * 2 - 1, -1),
+                  child: FractionallySizedBox(
+                    widthFactor: 1 / _items.length,
+                    child: const Align(
+                      alignment: Alignment.topCenter,
+                      heightFactor: 1,
+                      child: SizedBox(
+                          width: 28,
+                          height: 3,
+                          child: ColoredBox(color: kAccent)),
                     ),
                   ),
                 ),
               ),
+            ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _item(int i, Duration duration) {
+    final (outlined, filled, label) = _items[i];
+    final on = i == index;
+    final color = on ? kNavSelected : kMutedDark;
+    return Semantics(
+      button: true,
+      selected: on,
+      label: label,
+      onTap: () => onSelected(i),
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => onSelected(i),
+        child: PressScale(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Center(
+              heightFactor: 1,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedScale(
+                      scale: on ? 1.12 : 1,
+                      duration: duration,
+                      curve: Curves.easeOutBack,
+                      child: AnimatedSwitcher(
+                        duration: duration,
+                        child: Icon(on ? filled : outlined,
+                            key: ValueKey(on), size: 24, color: color),
+                      ),
+                    ),
+                    AnimatedDefaultTextStyle(
+                      duration: duration,
+                      style:
+                          archivo(13, weight: 700, height: 1.2, color: color),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      child: Text(label),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
